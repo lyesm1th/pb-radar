@@ -124,7 +124,7 @@ def employee_label(api, owner, cache):
         return "Невідомо"
     if owner not in cache:
         try:
-            people = api.call("user.get", ID=int(owner))
+            people = api.call("user.get", filter={"ID": int(owner)})
             person = next((p for p in people if str(p.get("ID")) == owner), {})
             label = " ".join(str(person.get(k) or "").strip() for k in ("NAME", "LAST_NAME")).strip()
             cache[owner] = label or f"ID {owner}"
@@ -159,6 +159,22 @@ def lookup_phone(api, phone, manager, cache=None):
                                       or row.get("NAME") or ""),
                             stage=str(row.get("STATUS_ID") or ""), readable=True)
                 raw = row.get("LAST_COMMUNICATION_TIME")
+                if not raw:
+                    # Legacy CRM getters may omit communication time.
+                    # A completed call/email activity is evidence of a logged
+                    # communication, not of a successful answered call.
+                    try:
+                        data = api.call("crm.activity.list",
+                                        order={"START_TIME": "DESC", "ID": "DESC"},
+                                        filter={"OWNER_TYPE_ID": {"LEAD": 1, "CONTACT": 3, "COMPANY": 4}[kind],
+                                                "OWNER_ID": item_id, "COMPLETED": "Y", "TYPE_ID": [2, 4]},
+                                        select=["ID", "START_TIME", "TYPE_ID", "COMPLETED"])
+                        if isinstance(data, list) and data:
+                            event = data[0]
+                            if str(event.get("TYPE_ID")) in ("2", "4") and event.get("COMPLETED") == "Y":
+                                raw = event.get("START_TIME")
+                    except (SyncError, TypeError, AttributeError):
+                        pass
                 if isinstance(raw, str) and raw:
                     try:
                         item["last"] = dt.datetime.fromisoformat(raw.replace("Z", "+00:00")).isoformat()

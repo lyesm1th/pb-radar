@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pbradar.bitrix_sync import SyncError, TODO_TITLE, apply, fingerprint, normalize_webhook, proposal
+from pbradar.bitrix_sync import SyncError, TODO_TITLE, apply, fingerprint, lookup_phone, normalize_webhook, proposal
 from pbradar.core import connect_db, read_work_contacts, save_contact, save_work_result, set_work_selected
 
 
@@ -146,3 +146,72 @@ class BitrixTests(unittest.TestCase):
                 row = read_work_contacts(con)[0]
                 self.assertTrue(row["crm_invalid"])
                 self.assertEqual(row["next_contact_date"], "")
+
+
+class ReadOnlyLookupAPI:
+    def __init__(self):
+        self.ids = {"LEAD": [], "CONTACT": [], "COMPANY": []}
+        self.error_kinds = set()
+        self.fail_cards = set()
+        self.cards = {}
+        self.user_reads = 0
+
+    def duplicates(self, phone, kind):
+        if kind in self.error_kinds:
+            raise SyncError("Access denied")
+        return self.ids[kind]
+
+    def call(self, method, **params):
+        if method == "user.get":
+            self.user_reads += 1
+            return [{"ID": str(params["filter"]["ID"]), "NAME": "Олена", "LAST_NAME": "Тест"}]
+        if method == "crm.activity.list":
+            return []
+        if method in ("crm.lead.get", "crm.contact.get", "crm.company.get"):
+            key = (method.split(".")[1].upper(), params["id"])
+            if key in self.fail_cards:
+                raise SyncError("Access denied")
+            return self.cards[key]
+        raise AssertionError("Unexpected write or method: " + method)
+
+
+class LookupTests(unittest.TestCase):
+    def test_green_only_after_all_three_queries_succeed(self):
+        api = ReadOnlyLookupAPI()
+        self.assertEqual(lookup_phone(api, sample()["phone"], 7)["state"], "new")
+        api.error_kinds.add("CONTACT")
+        self.assertEqual(lookup_phone(api, sample()["phone"], 7)["state"], "unknown")
+
+    def test_existing_contacts_show_owner_and_communication(self):
+        api = ReadOnlyLookupAPI()
+        api.ids["LEAD"] = [12]
+        api.ids["CONTACT"] = [13]
+        for kind, id_ in (("LEAD", 12), ("CONTACT", 13)):
+            api.cards[(kind, id_)] = {"ID": id_, "ASSIGNED_BY_ID": 7, "TITLE": "Тест",
+                                     "LAST_COMMUNICATION_TIME": "2026-11-20T11:00:00+02:00"}
+        result = lookup_phone(api, sample()["phone"], 7)
+        self.assertEqual(result["state"], "existing")
+        self.assertTrue(result["mine"])
+        self.assertEqual(len(result["matches"]), 2)
+        self.assertEqual(result["matches"][0]["manager"], "Олена Тест")
+        self.assertEqual(result["matches"][0]["last"], "2026-11-20T11:00:00+02:00")
+        self.assertEqual(api.user_reads, 1)
+
+    def test_positive_match_stays_red_if_card_is_unreadable(self):
+        api = ReadOnlyLookupAPI()
+        api.ids["COMPANY"] = [8]
+        api.fail_cards.add(("COMPANY", 8))
+        result = lookup_phone(api, sample()["phone"], 7)
+        self.assertEqual(result["state"], "existing")
+        self.assertTrue(result["partial"])
+        self.assertFalse(result["mine"])
+        self.assertEqual(result["matches"][0]["id"], 8)
+
+    def test_foreign_manager_is_not_marked_mine(self):
+        api = ReadOnlyLookupAPI()
+        api.ids["LEAD"] = [12]
+        api.cards[("LEAD", 12)] = {"ID": 12, "ASSIGNED_BY_ID": 8}
+        result = lookup_phone(api, sample()["phone"], 7)
+        self.assertEqual(result["state"], "existing")
+        self.assertFalse(result["mine"])
+        self.assertEqual(result["matches"][0]["owner"], "8")

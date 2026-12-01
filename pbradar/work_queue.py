@@ -52,6 +52,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self._crm_generation = 0
         self._crm_pending = set()
         self._crm_config_key = None
+        self._crm_stop = threading.Event()
 
         top = ctk.CTkFrame(self, fg_color="transparent")
         top.pack(fill="x", padx=20, pady=(16, 9))
@@ -509,11 +510,13 @@ class WorkQueueWindow(ctk.CTkToplevel):
             return ("Недоступно" if result.get("partial") else "Не перевірено"), "—", "—"
         matches = result["matches"]
         owners = list(dict.fromkeys(m["manager"] for m in matches))
+        if result.get("mine"):
+            owners = ["Мій · " + name for name in owners]
         dates = sorted({m["last"] for m in matches if m["last"]})
         status = f"Є у CRM ({len(matches)})"
         if result.get("partial"):
             status += " *"
-        return status, ", ".join(owners), (dates[-1] if dates else "Не зафіксовано")
+        return status, ", ".join(owners), (dates[-1] if len(dates) == 1 else "Кілька дат" if dates else "Немає даних")
 
     def update_crm_detail(self):
         phone = self.active_phone or ""
@@ -547,6 +550,8 @@ class WorkQueueWindow(ctk.CTkToplevel):
                           fg_color=PANEL_RAISED, command=lambda r=item: open_item(r)).pack(fill="x", pady=4)
 
     def refresh_crm(self):
+        self._crm_stop.set()
+        self._crm_stop = threading.Event()
         self._crm_generation += 1
         self._crm_results.clear()
         self._crm_pending.clear()
@@ -573,6 +578,14 @@ class WorkQueueWindow(ctk.CTkToplevel):
             encrypted = read_setting(con, "bitrix_webhook_dpapi")
             raw = read_setting(con, "bitrix_account")
         if not encrypted or not raw:
+            self._crm_stop.set()
+            self._crm_config_key = None
+            self._crm_generation += 1
+            self._crm_results.clear()
+            self._crm_pending.clear()
+            self._crm_busy = False
+            for phone in self.rows:
+                self.paint_crm(phone)
             self.crm_summary.set("CRM не підключено · ⚙ CRM. Сірий — номер не перевірено.")
             return
         try:
@@ -580,10 +593,20 @@ class WorkQueueWindow(ctk.CTkToplevel):
             key = (config["portal"], str(config["manager"]), str(config["profile"]), encrypted)
             url = unseal(encrypted)
         except (SyncError, ValueError, KeyError, TypeError):
+            self._crm_stop.set()
+            self._crm_config_key = None
+            self._crm_generation += 1
+            self._crm_results.clear()
+            self._crm_pending.clear()
+            self._crm_busy = False
+            for phone in self.rows:
+                self.paint_crm(phone)
             self.crm_summary.set("CRM недоступна · перевірте підключення.")
             return
         if key != self._crm_config_key:
             self._crm_config_key = key
+            self._crm_stop.set()
+            self._crm_stop = threading.Event()
             self._crm_generation += 1
             self._crm_results.clear()
             self._crm_pending.clear()
@@ -604,6 +627,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self._crm_pending.clear()
         self._crm_busy = True
         generation = self._crm_generation
+        stop = self._crm_stop
         messages = queue.Queue()
         self.crm_summary.set(f"CRM: перевірка {len(batch)} номерів…")
 
@@ -614,6 +638,8 @@ class WorkQueueWindow(ctk.CTkToplevel):
                     raise SyncError("Змінилася авторизація")
                 cache = {}
                 for phone in batch:
+                    if stop.is_set():
+                        return
                     try:
                         result = lookup_phone(api, phone, key[1], cache)
                     except Exception:
@@ -877,5 +903,6 @@ class WorkQueueWindow(ctk.CTkToplevel):
 
     def close(self):
         if self._allow_leave():
+            self._crm_stop.set()
             self._crm_generation += 1
             self.destroy()
