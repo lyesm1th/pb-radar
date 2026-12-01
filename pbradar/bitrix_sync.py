@@ -118,6 +118,67 @@ class Bitrix:
         return sorted(set(int(x) for x in data.get(kind, [])))
 
 
+def employee_label(api, owner, cache):
+    owner = str(owner or "")
+    if not owner.isdigit():
+        return "Невідомо"
+    if owner not in cache:
+        try:
+            people = api.call("user.get", ID=int(owner))
+            person = next((p for p in people if str(p.get("ID")) == owner), {})
+            label = " ".join(str(person.get(k) or "").strip() for k in ("NAME", "LAST_NAME")).strip()
+            cache[owner] = label or f"ID {owner}"
+        except (SyncError, TypeError, AttributeError):
+            cache[owner] = f"ID {owner}"
+    return cache[owner]
+
+
+def lookup_phone(api, phone, manager, cache=None):
+    """Read-only lookup. A positive match survives later read errors.
+    'new' means not found among records visible to this API identity.
+    CRM communication timestamps are not proof of a successful conversation.
+    """
+    cache = {} if cache is None else cache
+    matches, errors = [], []
+    for kind in ("LEAD", "CONTACT", "COMPANY"):
+        try:
+            ids = api.duplicates(phone, kind)
+        except (SyncError, ValueError, TypeError):
+            errors.append(kind)
+            continue
+        for item_id in ids:
+            item = {"kind": kind, "id": item_id, "owner": "", "manager": "Невідомо",
+                    "title": "", "stage": "", "last": "", "readable": False}
+            try:
+                row = api.call(f"crm.{kind.lower()}.get", id=item_id)
+                if not isinstance(row, dict) or str(row.get("ID")) != str(item_id):
+                    raise SyncError("Некоректна картка CRM")
+                owner = str(row.get("ASSIGNED_BY_ID") or "")
+                item.update(owner=owner, manager=employee_label(api, owner, cache),
+                            title=str(row.get("TITLE") or row.get("COMPANY_TITLE")
+                                      or row.get("NAME") or ""),
+                            stage=str(row.get("STATUS_ID") or ""), readable=True)
+                raw = row.get("LAST_COMMUNICATION_TIME")
+                if isinstance(raw, str) and raw:
+                    try:
+                        item["last"] = dt.datetime.fromisoformat(raw.replace("Z", "+00:00")).isoformat()
+                    except ValueError:
+                        # Some REST versions return a non-ISO portal-local format.
+                        if re.fullmatch(r"\d{1,4}[./-]\d{1,2}[./-]\d{1,4} .{3,20}", raw):
+                            item["last"] = raw
+            except (SyncError, ValueError, TypeError):
+                errors.append(f"{kind} #{item_id}")
+            matches.append(item)
+    if matches:
+        state = "existing"
+    elif errors:
+        state = "unknown"
+    else:
+        state = "new"
+    return {"state": state, "matches": matches, "partial": bool(errors),
+            "mine": bool(matches) and not errors and all(m["owner"] == str(manager) for m in matches)}
+
+
 def fingerprint(row, portal, manager):
     keys = ("phone", "name", "category", "region", "website", "source_url", "status",
             "contact_result", "last_contact_date", "next_contact_date", "crm_invalid")

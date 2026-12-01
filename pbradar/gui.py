@@ -391,7 +391,7 @@ class App(ctk.CTk):
         if self.work_window is not None and self.work_window.winfo_exists():
             self.work_window.lift()
             self.work_window.focus()
-            self.work_window.refresh()
+            self.work_window.refresh_crm()
             return
         self.work_window = WorkQueueWindow(self, on_change=self.refresh)
 

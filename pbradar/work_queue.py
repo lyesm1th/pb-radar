@@ -6,6 +6,7 @@ import datetime as dt
 import json
 import queue
 import threading
+import time
 import tkinter as tk
 import webbrowser
 from tkinter import messagebox, simpledialog, ttk
@@ -15,7 +16,7 @@ import customtkinter as ctk
 from .core import (CONTACT_STATUSES, connect_db, read_contacts, read_setting,
                    read_work_contacts, save_work_result, set_work_selected,
                    sort_work_contacts, visible_link, write_setting)
-from .bitrix_sync import Bitrix, SyncError, apply, fingerprint, invalid, proposal, seal, unseal
+from .bitrix_sync import Bitrix, SyncError, apply, fingerprint, invalid, lookup_phone, proposal, seal, unseal
 from .sources import SOURCE_STYLES, source_label
 
 BG = "#090f1c"
@@ -46,6 +47,11 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self.sort_descending = True
         self.date_picker = None
         self._sync_busy = False
+        self._crm_results = {}
+        self._crm_busy = False
+        self._crm_generation = 0
+        self._crm_pending = set()
+        self._crm_config_key = None
 
         top = ctk.CTkFrame(self, fg_color="transparent")
         top.pack(fill="x", padx=20, pady=(16, 9))
@@ -55,7 +61,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         ctk.CTkLabel(top, textvariable=self.counter, text_color=MUTED,
                      font=(FONT, 12)).pack(side="left", padx=18)
         ctk.CTkButton(top, text="↻ Оновити", width=105, fg_color=PANEL_RAISED,
-                      command=self.refresh).pack(side="right")
+                      command=self.refresh_crm).pack(side="right")
 
         ctk.CTkButton(top, text="SYNC · Bitrix24", width=140, fg_color=ACCENT,
                       command=self.sync).pack(side="right", padx=(0, 8))
@@ -70,6 +76,9 @@ class WorkQueueWindow(ctk.CTkToplevel):
         right.configure(width=365)
         right.pack_propagate(False)
 
+        self.crm_summary = tk.StringVar(value="CRM: не перевірено")
+        ctk.CTkLabel(left, textvariable=self.crm_summary, text_color=MUTED,
+                     font=(FONT, 11), wraplength=650, justify="left").pack(anchor="w", padx=12, pady=(6, 0))
         self.search_var = tk.StringVar()
         self.search_var.trace_add("write", lambda *_: self.refresh())
         ctk.CTkEntry(left, textvariable=self.search_var,
@@ -79,7 +88,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
 
         table_box = tk.Frame(left, bg=PANEL, highlightthickness=0)
         table_box.pack(fill="both", expand=True, padx=12, pady=(0, 12))
-        columns = ("name", "phone", "status", "last_contact_date", "next_contact_date", "contact_result", "source")
+        columns = ("name", "phone", "crm", "crm_owner", "crm_last", "status", "last_contact_date", "next_contact_date", "contact_result", "source")
         style = ttk.Style(self)
         style.configure("PBWork.Treeview", background=PANEL, fieldbackground=PANEL,
                         foreground=TEXT, rowheight=31, font=(FONT, 10))
@@ -92,6 +101,8 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self.heading_titles = {}
         for key, title, width in (
             ("name", "Компанія", 195), ("phone", "Телефон", 140),
+            ("crm", "Bitrix24", 132), ("crm_owner", "Відповідальний CRM", 190),
+            ("crm_last", "Остання комунікація CRM", 185),
             ("status", "Поточний статус", 156),
             ("last_contact_date", "Контакт", 106), ("next_contact_date", "Передзвонити", 120),
             ("contact_result", "Результат контакту", 250),
@@ -108,8 +119,10 @@ class WorkQueueWindow(ctk.CTkToplevel):
         x.pack(side="bottom", fill="x")
         self.table.pack(fill="both", expand=True)
         self.table.bind("<<TreeviewSelect>>", self.choose_row)
-        for label, (_, color) in SOURCE_STYLES.items():
-            self.table.tag_configure("src:" + label, background=color)
+        for state, color, bg in (("new", "#8be6b0", "#16352d"),
+                                 ("existing", "#ff9c9c", "#3b2029"),
+                                 ("unknown", "#aebbd0", PANEL)):
+            self.table.tag_configure("crm:" + state, foreground=color, background=bg)
 
         ctk.CTkLabel(right, text="КАРТКА КОНТАКТУ", font=(FONT, 15, "bold"),
                      text_color=TEXT).pack(anchor="w", padx=16, pady=(17, 8))
@@ -118,9 +131,16 @@ class WorkQueueWindow(ctk.CTkToplevel):
                      wraplength=330, justify="left", font=(FONT, 12, "bold")
                      ).pack(fill="x", padx=16, pady=(0, 8))
         self.selected_phone = tk.StringVar(value="")
-        ctk.CTkLabel(right, textvariable=self.selected_phone,
-                     text_color="#8ac2ff", font=(FONT, 13)
-                     ).pack(anchor="w", padx=16, pady=(0, 8))
+        self.phone_label = ctk.CTkLabel(right, textvariable=self.selected_phone,
+                     text_color="#8ac2ff", font=(FONT, 13))
+        self.phone_label.pack(anchor="w", padx=16, pady=(0, 3))
+        self.crm_detail = tk.StringVar(value="")
+        ctk.CTkLabel(right, textvariable=self.crm_detail, text_color=MUTED,
+                     wraplength=330, justify="left", font=(FONT, 11)
+                     ).pack(fill="x", padx=16, pady=(0, 4))
+        self.crm_open = ctk.CTkButton(right, text="Відкрити картку CRM", width=160,
+                                      fg_color=PANEL_RAISED, command=self.open_crm, state="disabled")
+        self.crm_open.pack(fill="x", padx=16, pady=(0, 6))
         self.copy_button = ctk.CTkButton(right, text="Копіювати номер",
                                          fg_color=PANEL_RAISED, command=self.copy_phone)
         self.copy_button.pack(fill="x", padx=16, pady=(0, 8))
@@ -333,10 +353,12 @@ class WorkQueueWindow(ctk.CTkToplevel):
                  "last_contact_date", "source_label")).casefold()
         ]
         field = "source_label" if self.sort_key == "source" else self.sort_key
-        self.rows = {
-            row["phone"]: row
-            for row in sort_work_contacts(filtered, field, self.sort_descending)
-        }
+        if field in ("crm", "crm_owner", "crm_last"):
+            ordered = sorted(filtered, key=lambda r: self.crm_display(r["phone"])[("crm", "crm_owner", "crm_last").index(field)].casefold(),
+                             reverse=self.sort_descending)
+        else:
+            ordered = sort_work_contacts(filtered, field, self.sort_descending)
+        self.rows = {row["phone"]: row for row in ordered}
         self.counter.set(f"В роботі: {len(all_rows)}  ·  Знайдено: {len(self.rows)}")
         previous = self.active_phone
         self._selection_lock = True
@@ -345,10 +367,11 @@ class WorkQueueWindow(ctk.CTkToplevel):
         for row in self.rows.values():
             label = row.get("source_label") or source_label(row.get("source_url") or "")
             self.table.insert("", "end", iid=row["phone"],
-                              values=(row["name"], row["phone"], "⛔ " + row["status"] if invalid(row) else row["status"],
+                              values=(row["name"], row["phone"], *self.crm_display(row["phone"]),
+                                      "⛔ " + row["status"] if invalid(row) else row["status"],
                                       row["last_contact_date"], row.get("next_contact_date", ""),
                                       row["contact_result"][:110], label),
-                              tags=("src:" + label,))
+                              tags=("crm:" + self.crm_state(row["phone"]),))
         if previous in self.rows:
             self.table.selection_set(previous)
             self.table.focus(previous)
@@ -361,6 +384,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         else:
             self._show(None)
         self._selection_lock = False
+        self.schedule_crm([r["phone"] for r in all_rows])
 
     def choose_row(self, _event=None):
         if self._selection_lock:
@@ -384,6 +408,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self.active_phone = row["phone"] if row else None
         self.selected_name.set(row["name"] if row else "Оберіть контакт зліва")
         self.selected_phone.set(row["phone"] if row else "")
+        self.update_crm_detail()
         self.status_field.set(row["status"] if row else CONTACT_STATUSES[0])
         self.date_var.set(row["last_contact_date"] if row else "")
         self.next_var.set(row.get("next_contact_date", "") if row else "")
@@ -472,6 +497,157 @@ class WorkQueueWindow(ctk.CTkToplevel):
         threading.Thread(target=run, daemon=True).start()
         self.after(100, poll)
 
+    def crm_state(self, phone):
+        return self._crm_results.get(phone, {}).get("state", "unknown")
+
+    def crm_display(self, phone):
+        result = self._crm_results.get(phone, {})
+        state = result.get("state", "unknown")
+        if state == "new":
+            return "Не знайдено", "—", "—"
+        if state == "unknown":
+            return ("Недоступно" if result.get("partial") else "Не перевірено"), "—", "—"
+        matches = result["matches"]
+        owners = list(dict.fromkeys(m["manager"] for m in matches))
+        dates = sorted({m["last"] for m in matches if m["last"]})
+        status = f"Є у CRM ({len(matches)})"
+        if result.get("partial"):
+            status += " *"
+        return status, ", ".join(owners), (dates[-1] if dates else "Не зафіксовано")
+
+    def update_crm_detail(self):
+        phone = self.active_phone or ""
+        result = self._crm_results.get(phone, {})
+        state = self.crm_state(phone)
+        status, owners, last = self.crm_display(phone)
+        colors = {"new": "#8be6b0", "existing": "#ff9c9c", "unknown": MUTED}
+        self.phone_label.configure(text_color=colors[state])
+        self.crm_detail.set(f"{status} · {owners}\nКомунікація: {last}" if phone else "")
+        self.crm_open.configure(state="normal" if result.get("matches") and self._crm_config_key else "disabled")
+
+    def open_crm(self):
+        matches = self._crm_results.get(self.active_phone or "", {}).get("matches", [])
+        if not matches or not self._crm_config_key:
+            return
+        portal = self._crm_config_key[0]
+        def open_item(item):
+            webbrowser.open(f"https://{portal}/crm/{item['kind'].lower()}/details/{int(item['id'])}/")
+        if len(matches) == 1:
+            open_item(matches[0])
+            return
+        window = ctk.CTkToplevel(self)
+        window.title("Знайдені картки Bitrix24")
+        window.geometry("620x390")
+        window.transient(self)
+        frame = ctk.CTkScrollableFrame(window)
+        frame.pack(fill="both", expand=True, padx=12, pady=12)
+        for item in matches:
+            ctk.CTkButton(frame,
+                          text=f"{item['kind']} #{item['id']} · {item['manager']}\n{item['title']} · {item['last'] or 'дата невідома'}",
+                          fg_color=PANEL_RAISED, command=lambda r=item: open_item(r)).pack(fill="x", pady=4)
+
+    def refresh_crm(self):
+        self._crm_generation += 1
+        self._crm_results.clear()
+        self._crm_pending.clear()
+        self._crm_busy = False
+        if self.dirty:
+            # A CRM refresh must never reset an unsaved note.
+            for phone in self.rows:
+                self.paint_crm(phone)
+            self.schedule_crm(list(self.rows))
+        else:
+            self.refresh()
+
+    def paint_crm(self, phone):
+        if self.table.exists(phone):
+            status, owner, last = self.crm_display(phone)
+            for col, value in (("crm", status), ("crm_owner", owner), ("crm_last", last)):
+                self.table.set(phone, col, value)
+            self.table.item(phone, tags=("crm:" + self.crm_state(phone),))
+        if phone == self.active_phone:
+            self.update_crm_detail()
+
+    def schedule_crm(self, phones):
+        with connect_db() as con:
+            encrypted = read_setting(con, "bitrix_webhook_dpapi")
+            raw = read_setting(con, "bitrix_account")
+        if not encrypted or not raw:
+            self.crm_summary.set("CRM не підключено · ⚙ CRM. Сірий — номер не перевірено.")
+            return
+        try:
+            config = json.loads(raw)
+            key = (config["portal"], str(config["manager"]), str(config["profile"]), encrypted)
+            url = unseal(encrypted)
+        except (SyncError, ValueError, KeyError, TypeError):
+            self.crm_summary.set("CRM недоступна · перевірте підключення.")
+            return
+        if key != self._crm_config_key:
+            self._crm_config_key = key
+            self._crm_generation += 1
+            self._crm_results.clear()
+            self._crm_pending.clear()
+            self._crm_busy = False
+        now = time.monotonic()
+        for phone in phones:
+            result = self._crm_results.get(phone)
+            if result is None or now - result.get("checked", 0) > 120:
+                self._crm_pending.add(phone)
+                self._crm_results.pop(phone, None)
+                self.paint_crm(phone)
+        if self._crm_busy:
+            return
+        if not self._crm_pending:
+            self.crm_summary.set("CRM: зелений — не знайдено · червоний — є запис · сірий — невідомо")
+            return
+        batch = sorted(self._crm_pending)
+        self._crm_pending.clear()
+        self._crm_busy = True
+        generation = self._crm_generation
+        messages = queue.Queue()
+        self.crm_summary.set(f"CRM: перевірка {len(batch)} номерів…")
+
+        def run():
+            try:
+                api = Bitrix(url)
+                if api.portal != key[0] or str(api.profile()["ID"]) != key[2]:
+                    raise SyncError("Змінилася авторизація")
+                cache = {}
+                for phone in batch:
+                    try:
+                        result = lookup_phone(api, phone, key[1], cache)
+                    except Exception:
+                        result = {"state": "unknown", "partial": True, "matches": []}
+                    messages.put((phone, result))
+            except Exception:
+                for phone in batch:
+                    messages.put((phone, {"state": "unknown", "partial": True, "matches": []}))
+            finally:
+                messages.put((None, None))
+
+        def poll():
+            if generation != self._crm_generation or not self.winfo_exists():
+                return
+            while True:
+                try:
+                    phone, result = messages.get_nowait()
+                except queue.Empty:
+                    self.after(150, poll)
+                    return
+                if phone is None:
+                    self._crm_busy = False
+                    self.crm_summary.set("CRM: зелений — не знайдено · червоний — є запис · сірий — невідомо")
+                    if self._crm_pending:
+                        self.schedule_crm([])
+                    return
+                self._crm_pending.discard(phone)
+                result["checked"] = time.monotonic()
+                self._crm_results[phone] = result
+                self.paint_crm(phone)
+
+        threading.Thread(target=run, daemon=True).start()
+        self.after(150, poll)
+
     def configure_crm(self):
         if self._sync_busy:
             return
@@ -525,6 +701,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
                          "profile": str(profile["ID"]), "label": field.get()},
                         ensure_ascii=False))
                 window.destroy()
+                self.refresh_crm()
                 messagebox.showinfo("Bitrix24", "Підключення збережено. Тест читання успішний.\n"
                                     "Запис перевірятиметься окремо при SYNC.", parent=self)
 
@@ -589,6 +766,11 @@ class WorkQueueWindow(ctk.CTkToplevel):
             window.geometry("820x520")
             window.transient(self)
             ready = [(row, plan) for row, plan in plans if plan["action"] != "skip"]
+            # Never transfer another manager's lead on a blanket batch confirmation.
+            # Each such transfer requires its own explicit selection.
+            transfer_vars = {}
+            transfers = [(row, plan) for row, plan in ready
+                         if plan["action"] == "update" and plan["owner"] != manager]
             ctk.CTkLabel(window, text=f"{config['label']} · до запису: {len(ready)} · пропусків: {len(plans)-len(ready)}").pack(pady=12)
             report = ctk.CTkTextbox(window, wrap="word")
             report.pack(fill="both", expand=True, padx=16, pady=(0, 12))
@@ -599,15 +781,29 @@ class WorkQueueWindow(ctk.CTkToplevel):
                               f"{' (18:00, місцевий час ПК)' if row.get('next_contact_date') else ''}\n"
                               f"Коментар: {row.get('contact_result') or '—'}\n\n")
             report.configure(state="disabled")
+            if transfers:
+                ctk.CTkLabel(window, text="Окремо підтвердьте передачу лідів інших менеджерів:").pack(anchor="w", padx=16)
+                choices = ctk.CTkScrollableFrame(window, height=min(130, 35 * len(transfers)))
+                choices.pack(fill="x", padx=16, pady=(0, 6))
+                for row, plan in transfers:
+                    flag = tk.BooleanVar(value=False)
+                    transfer_vars[row["phone"]] = flag
+                    ctk.CTkCheckBox(choices, variable=flag,
+                                    text=f"{row['name']} · #{plan['id']} · {plan['owner']} → {manager}").pack(anchor="w", pady=3)
 
             def write():
+                selected = [(row, plan) for row, plan in ready
+                            if row["phone"] not in transfer_vars or transfer_vars[row["phone"]].get()]
+                if not selected:
+                    messagebox.showinfo("SYNC", "Немає підтверджених записів.", parent=window)
+                    return
                 window.destroy()
                 def commit():
                     api = Bitrix(url)
                     if api.portal != portal or str(api.profile()["ID"]) != config["profile"]:
                         raise SyncError("Змінилася авторизація. Запис скасовано.")
                     results = []
-                    for row, plan in ready:
+                    for row, plan in selected:
                         try:
                             def guard_create():
                                 # Record the intent before calling add. A timeout must
@@ -631,7 +827,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
 
                 def finished(results):
                     self.on_change()
-                    self.refresh()
+                    self.refresh_crm()
                     done = sum(ok for ok, _ in results)
                     dialog = ctk.CTkToplevel(self)
                     dialog.title("Результат SYNC")
@@ -681,4 +877,5 @@ class WorkQueueWindow(ctk.CTkToplevel):
 
     def close(self):
         if self._allow_leave():
+            self._crm_generation += 1
             self.destroy()
