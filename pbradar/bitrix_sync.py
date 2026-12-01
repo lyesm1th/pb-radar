@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 import sys
+import time
 from urllib.parse import urlsplit
 
 import requests
@@ -67,9 +68,12 @@ class Bitrix:
         self.url = normalize_webhook(url)
         self.portal = urlsplit(self.url).netloc.lower()
         self.session = requests.Session()
+        self._last_request = 0.0
 
     def _request(self, method, params):
         try:
+            time.sleep(max(0.0, 0.55 - (time.monotonic() - self._last_request)))
+            self._last_request = time.monotonic()
             response = self.session.post(self.url + method + ".json", json=params,
                                          timeout=(5, 20), allow_redirects=False)
             data = response.json()
@@ -166,7 +170,13 @@ def note_text(row, manager):
     return body + "\n" + marker, marker
 
 
-def apply(api, row, manager, approved, allow_create=False):
+def positive_id(value):
+    if isinstance(value, bool) or not str(value).isdigit() or int(value) <= 0:
+        raise SyncError("Не підтверджено ідентифікатор запису CRM.")
+    return int(value)
+
+
+def apply(api, row, manager, approved, allow_create=False, before_create=None):
     """Re-read the CRM before writes; never trust a stale preview."""
     fresh = proposal(api, row, manager, allow_create)
     if fresh != approved or fresh["action"] == "skip":
@@ -175,12 +185,16 @@ def apply(api, row, manager, approved, allow_create=False):
     if fresh["action"] == "create":
         fields.update(TITLE=row["name"], COMPANY_TITLE=row["name"],
                       PHONE=[{"VALUE": row["phone"], "VALUE_TYPE": "WORK"}])
-        lead_id = int(api.call("crm.lead.add", fields=fields))
+        if before_create is not None:
+            before_create()
+        lead_id = positive_id(api.call("crm.lead.add", fields=fields))
     else:
         lead_id = fresh["id"]
         if not fresh["company"]:
             fields["COMPANY_TITLE"] = row["name"]
-        if not fresh["title"]:
+        # A generic telephony title can be replaced, but meaningful titles stay intact.
+        title = fresh["title"].strip().casefold()
+        if not title or re.match(r"^(вхідний|вихідний|incoming|outgoing) (дзвінок|call)(\s|$|:)", title):
             fields["TITLE"] = row["name"]
         if fresh["owner"] == str(manager):
             fields.pop("ASSIGNED_BY_ID")
@@ -190,7 +204,7 @@ def apply(api, row, manager, approved, allow_create=False):
     comments = api.rows("crm.timeline.comment.list", filter={"ENTITY_ID": lead_id, "ENTITY_TYPE": "lead"},
                         select=["ID", "COMMENT"])
     if not any(marker in str(c.get("COMMENT", "")) for c in comments):
-        api.call("crm.timeline.comment.add", fields={"ENTITY_ID": lead_id, "ENTITY_TYPE": "lead", "COMMENT": note})
+        positive_id(api.call("crm.timeline.comment.add", fields={"ENTITY_ID": lead_id, "ENTITY_TYPE": "lead", "COMMENT": note}))
     activities = list(api.rows("crm.activity.list",
                                filter={"OWNER_TYPE_ID": 1, "OWNER_ID": lead_id,
                                        "COMPLETED": "N", "SUBJECT": TODO_TITLE},
@@ -205,9 +219,12 @@ def apply(api, row, manager, approved, allow_create=False):
         params = dict(ownerTypeId=1, ownerId=lead_id, deadline=deadline, title=TODO_TITLE,
                       responsibleId=int(manager), description="Повторний контакт із PB-Radar", pingOffsets=[0])
         if activities:
-            api.call("crm.activity.todo.update", id=int(activities[0]["ID"]), **params)
+            result = api.call("crm.activity.todo.update", id=int(activities[0]["ID"]), **params)
         else:
-            api.call("crm.activity.todo.add", **params)
+            result = api.call("crm.activity.todo.add", **params)
+        if not isinstance(result, dict):
+            raise SyncError("Не підтверджено запис нагадування.")
+        positive_id(result.get("id"))
     elif activities:
         raise SyncError(f"Лід #{lead_id}: раніше запланований контакт не видалено; перевірте його в CRM.")
     return lead_id

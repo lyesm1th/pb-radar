@@ -247,6 +247,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
             if followup:
                 self.plan_var.set(True)
                 self.mark_dirty()
+            popup.grab_release()
             popup.destroy()
             self.date_picker = None
 
@@ -303,6 +304,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
             self.date_picker = None
 
         render()
+        popup.grab_set()
         popup.focus_force()
 
     def _allow_leave(self) -> bool:
@@ -343,7 +345,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         for row in self.rows.values():
             label = row.get("source_label") or source_label(row.get("source_url") or "")
             self.table.insert("", "end", iid=row["phone"],
-                              values=(row["name"], row["phone"], row["status"],
+                              values=(row["name"], row["phone"], "⛔ " + row["status"] if invalid(row) else row["status"],
                                       row["last_contact_date"], row.get("next_contact_date", ""),
                                       row["contact_result"][:110], label),
                               tags=("src:" + label,))
@@ -571,6 +573,11 @@ class WorkQueueWindow(ctk.CTkToplevel):
             for row in pending:
                 try:
                     plan = proposal(api, row, manager, allow_create)
+                    if plan["action"] == "create":
+                        with connect_db() as con:
+                            previous = read_setting(con, "bitrix_create_attempt:" + portal + ":" + row["phone"])
+                        if previous:
+                            plan = {"action": "skip", "reason": "Є попередня спроба створення; перевірте CRM вручну"}
                 except SyncError as exc:
                     plan = {"action": "skip", "reason": str(exc)}
                 plans.append((row, plan))
@@ -588,7 +595,8 @@ class WorkQueueWindow(ctk.CTkToplevel):
             for row, plan in plans:
                 report.insert("end", f"{row['name']} · {row['phone']}\n"
                               f"{plan['reason']}\n"
-                              f"Статус: {row['status']} · наступний контакт: {row.get('next_contact_date') or 'не заплановано'}\n"
+                              f"Статус: {row['status']} · наступний контакт: {row.get('next_contact_date') or 'не заплановано'}"
+                              f"{' (18:00, місцевий час ПК)' if row.get('next_contact_date') else ''}\n"
                               f"Коментар: {row.get('contact_result') or '—'}\n\n")
             report.configure(state="disabled")
 
@@ -601,7 +609,16 @@ class WorkQueueWindow(ctk.CTkToplevel):
                     results = []
                     for row, plan in ready:
                         try:
-                            lead_id = apply(api, row, manager, plan, allow_create)
+                            def guard_create():
+                                # Record the intent before calling add. A timeout must
+                                # never trigger an automatic second add on this PC.
+                                key = "bitrix_create_attempt:" + portal + ":" + row["phone"]
+                                with connect_db() as con:
+                                    if read_setting(con, key):
+                                        raise SyncError("Попередня спроба створення; перевірте CRM.")
+                                    write_setting(con, key, "1")
+
+                            lead_id = apply(api, row, manager, plan, allow_create, guard_create)
                             with connect_db() as con:
                                 con.execute("UPDATE work_items SET crm_synced=?,crm_lead_id=? WHERE phone=?",
                                             (fingerprint(row, portal, manager), lead_id, row["phone"]))
