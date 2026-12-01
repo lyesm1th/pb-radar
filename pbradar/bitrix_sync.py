@@ -1,0 +1,213 @@
+"""Opt-in, previewed Bitrix24 synchronization. Never log a webhook URL."""
+from __future__ import annotations
+
+import base64
+import ctypes
+import datetime as dt
+import hashlib
+import json
+import re
+import sys
+from urllib.parse import urlsplit
+
+import requests
+
+INVALID = {"Номер недійсний", "Не контактувати", "Не працюють", "Невалідний лід"}
+TODO_TITLE = "[PB-Radar] Повторний контакт"
+
+
+class SyncError(Exception):
+    pass
+
+
+def normalize_webhook(value):
+    parts = urlsplit(value.strip())
+    if (parts.scheme != "https" or not parts.hostname or parts.username
+            or parts.password or parts.query or parts.fragment
+            or not re.fullmatch(r"/rest/\d+/[A-Za-z0-9_-]+/?", parts.path)):
+        raise SyncError("Вставте базовий HTTPS URL вхідного вебхука без назви методу.")
+    return value.strip().rstrip("/") + "/"
+
+
+def _dpapi(data, decrypt=False):
+    if sys.platform != "win32":
+        raise SyncError("Захищене зберігання ключа доступне у Windows.")
+
+    class Blob(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_ulong), ("data", ctypes.POINTER(ctypes.c_ubyte))]
+
+    buffer = (ctypes.c_ubyte * len(data)).from_buffer_copy(data)
+    incoming = Blob(len(data), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_ubyte)))
+    outgoing = Blob()
+    fn = ctypes.windll.crypt32.CryptUnprotectData if decrypt else ctypes.windll.crypt32.CryptProtectData
+    if not fn(ctypes.byref(incoming), None, None, None, None, 1, ctypes.byref(outgoing)):
+        raise SyncError("Не вдалося відкрити захищене сховище Windows.")
+    try:
+        return ctypes.string_at(outgoing.data, outgoing.size)
+    finally:
+        free = ctypes.windll.kernel32.LocalFree
+        free.argtypes = [ctypes.c_void_p]
+        free.restype = ctypes.c_void_p
+        free(ctypes.cast(outgoing.data, ctypes.c_void_p))
+
+
+def seal(url):
+    return base64.b64encode(_dpapi(normalize_webhook(url).encode())).decode()
+
+
+def unseal(value):
+    try:
+        return normalize_webhook(_dpapi(base64.b64decode(value, validate=True), True).decode())
+    except (ValueError, UnicodeError):
+        raise SyncError("Налаштуйте підключення заново.") from None
+
+
+class Bitrix:
+    def __init__(self, url):
+        self.url = normalize_webhook(url)
+        self.portal = urlsplit(self.url).netloc.lower()
+        self.session = requests.Session()
+
+    def _request(self, method, params):
+        try:
+            response = self.session.post(self.url + method + ".json", json=params,
+                                         timeout=(5, 20), allow_redirects=False)
+            data = response.json()
+            if response.status_code != 200 or not isinstance(data, dict) or data.get("error") or "result" not in data:
+                code = str(data.get("error", "")) if isinstance(data, dict) else ""
+                code = code if re.fullmatch(r"[A-Za-z0-9_]{1,80}", code) else "API_ERROR"
+                raise SyncError(f"{method}: {code} (HTTP {response.status_code})")
+            return data
+        except (requests.RequestException, ValueError):
+            raise SyncError(f"{method}: немає підтвердженої відповіді. Перевірте CRM перед повтором.") from None
+
+    def call(self, method, **params):
+        return self._request(method, params)["result"]
+
+    def rows(self, method, **params):
+        start = 0
+        for _ in range(200):
+            data = self._request(method, dict(params, start=start))
+            if not isinstance(data["result"], list):
+                raise SyncError(f"{method}: неочікувана структура списку")
+            yield from data["result"]
+            if "next" not in data:
+                return
+            new = int(data["next"])
+            if new <= start:
+                break
+            start = new
+        raise SyncError(f"{method}: список неповний")
+
+    def profile(self):
+        data = self.call("profile")
+        if not isinstance(data, dict) or not str(data.get("ID", "")).isdigit():
+            raise SyncError("Не вдалося визначити користувача вебхука.")
+        return data
+
+    def duplicates(self, phone, kind):
+        data = self.call("crm.duplicate.findbycomm", entity_type=kind, type="PHONE", values=[phone])
+        if data == []:
+            return []
+        if not isinstance(data, dict) or not isinstance(data.get(kind, []), list):
+            raise SyncError("Неочікуваний результат пошуку дублікатів.")
+        return sorted(set(int(x) for x in data.get(kind, [])))
+
+
+def fingerprint(row, portal, manager):
+    keys = ("phone", "name", "category", "region", "website", "source_url", "status",
+            "contact_result", "last_contact_date", "next_contact_date", "crm_invalid")
+    return hashlib.sha256(json.dumps([portal, manager, [row.get(k) for k in keys]],
+                                     ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def invalid(row):
+    return bool(row.get("crm_invalid")) or row["status"] in INVALID
+
+
+def proposal(api, row, manager, allow_create=False):
+    """Read-only plan; ambiguous results are never written automatically."""
+    if invalid(row):
+        return {"action": "skip", "reason": "Невалідний / не контактувати; CRM без змін"}
+    if row["status"] == "Не опрацьований" and not row.get("contact_result"):
+        return {"action": "skip", "reason": "Немає результату контакту"}
+    ids = api.duplicates(row["phone"], "LEAD")
+    if len(ids) > 1:
+        return {"action": "skip", "reason": "Кілька лідів з номером: " + ", ".join(map(str, ids))}
+    if not ids:
+        if api.duplicates(row["phone"], "CONTACT") or api.duplicates(row["phone"], "COMPANY"):
+            return {"action": "skip", "reason": "Є контакт/компанія CRM; потрібна ручна прив'язка"}
+        return {"action": "create", "reason": "Створити новий лід"} if allow_create else {
+            "action": "skip", "reason": "Лід не знайдено; створення вимкнене"}
+    lead = api.call("crm.lead.get", id=ids[0])
+    if not isinstance(lead, dict) or lead.get("STATUS_SEMANTIC_ID") != "P":
+        return {"action": "skip", "reason": "Лід закритий або статус не підтверджено"}
+    name = str(lead.get("COMPANY_TITLE") or "").strip()
+    if name and name.casefold() != row["name"].strip().casefold():
+        return {"action": "skip", "reason": "Інша назва компанії в CRM: " + name}
+    old = str(lead.get("ASSIGNED_BY_ID") or "")
+    if not old.isdigit():
+        return {"action": "skip", "reason": "Не вдалося перевірити відповідального"}
+    return {"action": "update", "id": ids[0], "owner": old, "company": name,
+            "title": str(lead.get("TITLE") or ""), "status": lead.get("STATUS_ID"),
+            "reason": f"Лід #{ids[0]} · відповідальний {old} → {manager}"}
+
+
+def note_text(row, manager):
+    lines = ["PB-Radar — результат контакту", "Компанія: " + row["name"],
+             "Статус: " + row["status"], "Менеджер Bitrix24: " + str(manager)]
+    for key, label in (("category", "Напрямок"), ("region", "Регіон"), ("website", "Сайт"),
+                       ("source_url", "Джерело"), ("last_contact_date", "Дата контакту"),
+                       ("contact_result", "Коментар"), ("next_contact_date", "Наступний контакт")):
+        if row.get(key):
+            lines.append(label + ": " + str(row[key]))
+    body = "\n".join(lines)
+    marker = "PB-Radar:" + hashlib.sha256(body.encode()).hexdigest()[:24]
+    return body + "\n" + marker, marker
+
+
+def apply(api, row, manager, approved, allow_create=False):
+    """Re-read the CRM before writes; never trust a stale preview."""
+    fresh = proposal(api, row, manager, allow_create)
+    if fresh != approved or fresh["action"] == "skip":
+        raise SyncError("Дані змінилися після перегляду; виконайте SYNC ще раз.")
+    fields = {"ASSIGNED_BY_ID": int(manager)}
+    if fresh["action"] == "create":
+        fields.update(TITLE=row["name"], COMPANY_TITLE=row["name"],
+                      PHONE=[{"VALUE": row["phone"], "VALUE_TYPE": "WORK"}])
+        lead_id = int(api.call("crm.lead.add", fields=fields))
+    else:
+        lead_id = fresh["id"]
+        if not fresh["company"]:
+            fields["COMPANY_TITLE"] = row["name"]
+        if not fresh["title"]:
+            fields["TITLE"] = row["name"]
+        if fresh["owner"] == str(manager):
+            fields.pop("ASSIGNED_BY_ID")
+        if fields and api.call("crm.lead.update", id=lead_id, fields=fields) is not True:
+            raise SyncError("Не підтверджено оновлення ліда")
+    note, marker = note_text(row, manager)
+    comments = api.rows("crm.timeline.comment.list", filter={"ENTITY_ID": lead_id, "ENTITY_TYPE": "lead"},
+                        select=["ID", "COMMENT"])
+    if not any(marker in str(c.get("COMMENT", "")) for c in comments):
+        api.call("crm.timeline.comment.add", fields={"ENTITY_ID": lead_id, "ENTITY_TYPE": "lead", "COMMENT": note})
+    activities = list(api.rows("crm.activity.list",
+                               filter={"OWNER_TYPE_ID": 1, "OWNER_ID": lead_id,
+                                       "COMPLETED": "N", "SUBJECT": TODO_TITLE},
+                               select=["ID", "SUBJECT", "RESPONSIBLE_ID", "DEADLINE", "COMPLETED"]))
+    activities = [a for a in activities if a.get("SUBJECT") == TODO_TITLE and a.get("COMPLETED") == "N"]
+    if len(activities) > 1:
+        raise SyncError(f"Лід #{lead_id}: кілька нагадувань PB-Radar; перевірте вручну.")
+    followup = row.get("next_contact_date")
+    if followup:
+        # Date-only UI; use the workstation's local timezone and end of workday.
+        deadline = dt.datetime.combine(dt.date.fromisoformat(followup), dt.time(18)).astimezone().isoformat()
+        params = dict(ownerTypeId=1, ownerId=lead_id, deadline=deadline, title=TODO_TITLE,
+                      responsibleId=int(manager), description="Повторний контакт із PB-Radar", pingOffsets=[0])
+        if activities:
+            api.call("crm.activity.todo.update", id=int(activities[0]["ID"]), **params)
+        else:
+            api.call("crm.activity.todo.add", **params)
+    elif activities:
+        raise SyncError(f"Лід #{lead_id}: раніше запланований контакт не видалено; перевірте його в CRM.")
+    return lead_id
