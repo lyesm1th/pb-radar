@@ -508,7 +508,7 @@ def save_work_result(con: sqlite3.Connection, phone: str, status: str,
 
 
 WORK_SORT_KEYS = frozenset((
-    "name", "phone", "status", "last_contact_date", "contact_result", "source_label",
+    "name", "phone", "status", "last_contact_date", "next_contact_date", "contact_result", "source_label",
 ))
 
 

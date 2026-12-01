@@ -3,15 +3,19 @@ from __future__ import annotations
 
 import calendar
 import datetime as dt
+import json
+import queue
+import threading
 import tkinter as tk
 import webbrowser
-from tkinter import messagebox, ttk
+from tkinter import messagebox, simpledialog, ttk
 
 import customtkinter as ctk
 
-from .core import (CONTACT_STATUSES, connect_db, read_work_contacts,
-                   save_work_result, set_work_selected, sort_work_contacts,
-                   visible_link)
+from .core import (CONTACT_STATUSES, connect_db, read_contacts, read_setting,
+                   read_work_contacts, save_work_result, set_work_selected,
+                   sort_work_contacts, visible_link, write_setting)
+from .bitrix_sync import Bitrix, SyncError, apply, fingerprint, invalid, proposal, seal, unseal
 from .sources import SOURCE_STYLES, source_label
 
 BG = "#090f1c"
@@ -29,7 +33,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
     def __init__(self, master, *, on_change):
         super().__init__(master)
         self.title("Polski Bramy · Контакти в роботі")
-        self.geometry("1220x750")
+        self.geometry("1300x820")
         self.minsize(970, 610)
         self.configure(fg_color=BG)
         self.on_change = on_change
@@ -41,6 +45,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self.sort_key = "last_contact_date"
         self.sort_descending = True
         self.date_picker = None
+        self._sync_busy = False
 
         top = ctk.CTkFrame(self, fg_color="transparent")
         top.pack(fill="x", padx=20, pady=(16, 9))
@@ -52,6 +57,10 @@ class WorkQueueWindow(ctk.CTkToplevel):
         ctk.CTkButton(top, text="↻ Оновити", width=105, fg_color=PANEL_RAISED,
                       command=self.refresh).pack(side="right")
 
+        ctk.CTkButton(top, text="SYNC · Bitrix24", width=140, fg_color=ACCENT,
+                      command=self.sync).pack(side="right", padx=(0, 8))
+        ctk.CTkButton(top, text="⚙ CRM", width=82, fg_color=PANEL_RAISED,
+                      command=self.configure_crm).pack(side="right", padx=(0, 8))
         content = ctk.CTkFrame(self, fg_color="transparent")
         content.pack(fill="both", expand=True, padx=20, pady=(0, 17))
         left = ctk.CTkFrame(content, fg_color=PANEL)
@@ -70,7 +79,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
 
         table_box = tk.Frame(left, bg=PANEL, highlightthickness=0)
         table_box.pack(fill="both", expand=True, padx=12, pady=(0, 12))
-        columns = ("name", "phone", "status", "last_contact_date", "contact_result", "source")
+        columns = ("name", "phone", "status", "last_contact_date", "next_contact_date", "contact_result", "source")
         style = ttk.Style(self)
         style.configure("PBWork.Treeview", background=PANEL, fieldbackground=PANEL,
                         foreground=TEXT, rowheight=31, font=(FONT, 10))
@@ -84,7 +93,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         for key, title, width in (
             ("name", "Компанія", 195), ("phone", "Телефон", 140),
             ("status", "Поточний статус", 156),
-            ("last_contact_date", "Дата", 106),
+            ("last_contact_date", "Контакт", 106), ("next_contact_date", "Передзвонити", 120),
             ("contact_result", "Результат контакту", 250),
             ("source", "Джерело", 115),
         ):
@@ -144,6 +153,18 @@ class WorkQueueWindow(ctk.CTkToplevel):
                                      font=(FONT, 11))
         self.result.pack(fill="both", expand=True, padx=16, pady=(5, 12))
         self.result.bind("<KeyRelease>", lambda _: self.mark_dirty(with_date=True))
+        self.plan_var = tk.BooleanVar(value=False)
+        self.next_var = tk.StringVar(value="")
+        self.invalid_var = tk.BooleanVar(value=False)
+        ctk.CTkCheckBox(right, text="Запланувати контакт", variable=self.plan_var,
+                       command=self.toggle_followup).pack(anchor="w", padx=16, pady=(0, 5))
+        plan_line = ctk.CTkFrame(right, fg_color="transparent")
+        plan_line.pack(fill="x", padx=16, pady=(0, 7))
+        ctk.CTkLabel(plan_line, textvariable=self.next_var, text_color=TEXT).pack(side="left", expand=True)
+        ctk.CTkButton(plan_line, text="▦ Дата", width=84, fg_color=PANEL_RAISED,
+                      command=lambda: self.open_calendar(followup=True)).pack(side="right")
+        ctk.CTkCheckBox(right, text="Невалідний · не надсилати в CRM", variable=self.invalid_var,
+                       command=self.mark_dirty).pack(anchor="w", padx=16, pady=(0, 9))
         self.save_button = ctk.CTkButton(right, text="Зберегти результат", fg_color=ACCENT,
                                          command=self.save)
         self.save_button.pack(fill="x", padx=16, pady=(0, 8))
@@ -186,7 +207,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self.update_sort_headings()
         self.refresh()
 
-    def open_calendar(self):
+    def open_calendar(self, followup=False):
         """Small built-in calendar: no paid service or new dependency."""
         if not self.active_phone:
             return
@@ -195,13 +216,14 @@ class WorkQueueWindow(ctk.CTkToplevel):
             self.date_picker.focus_force()
             return
         today = dt.datetime.now().astimezone().date()
+        variable = self.next_var if followup else self.date_var
         try:
-            initial = dt.date.fromisoformat(self.date_var.get().strip())
+            initial = dt.date.fromisoformat(variable.get().strip())
         except ValueError:
             initial = today
         popup = ctk.CTkToplevel(self)
         self.date_picker = popup
-        popup.title("Дата контакту")
+        popup.title("Дата наступного контакту" if followup else "Дата контакту")
         popup.geometry("320x345")
         popup.minsize(310, 330)
         popup.resizable(False, False)
@@ -221,7 +243,10 @@ class WorkQueueWindow(ctk.CTkToplevel):
         actions.pack(fill="x", padx=12, pady=(5, 12))
 
         def choose(day):
-            self.date_var.set(day.isoformat())
+            variable.set(day.isoformat())
+            if followup:
+                self.plan_var.set(True)
+                self.mark_dirty()
             popup.destroy()
             self.date_picker = None
 
@@ -242,7 +267,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
                         cells, text=str(day), width=34, height=32,
                         fg_color=ACCENT if value == initial else PANEL_RAISED,
                         hover_color="#29445f",
-                        state="disabled" if value > today else "normal",
+                        state="disabled" if (value < today if followup else value > today) else "normal",
                         command=lambda selected=value: choose(selected)
                     ).grid(row=row, column=col, padx=1, pady=1)
 
@@ -250,10 +275,12 @@ class WorkQueueWindow(ctk.CTkToplevel):
             year, month = selected_month
             offset = year * 12 + month - 1 + delta
             new_year, remainder = divmod(offset, 12)
-            if new_year < 1900 or new_year > today.year:
+            if new_year < 1900 or new_year > min(9999, today.year + 20 if followup else today.year):
                 return
             new_month = remainder + 1
-            if dt.date(new_year, new_month, 1) > today:
+            if not followup and dt.date(new_year, new_month, 1) > today:
+                return
+            if followup and (new_year, new_month) < (today.year, today.month):
                 return
             selected_month[:] = [new_year, new_month]
             render()
@@ -268,7 +295,10 @@ class WorkQueueWindow(ctk.CTkToplevel):
                       command=lambda: choose_empty()).pack(side="right", expand=True, fill="x")
 
         def choose_empty():
-            self.date_var.set("")
+            variable.set("")
+            if followup:
+                self.plan_var.set(False)
+                self.mark_dirty()
             popup.destroy()
             self.date_picker = None
 
@@ -314,7 +344,8 @@ class WorkQueueWindow(ctk.CTkToplevel):
             label = row.get("source_label") or source_label(row.get("source_url") or "")
             self.table.insert("", "end", iid=row["phone"],
                               values=(row["name"], row["phone"], row["status"],
-                                      row["last_contact_date"], row["contact_result"][:110], label),
+                                      row["last_contact_date"], row.get("next_contact_date", ""),
+                                      row["contact_result"][:110], label),
                               tags=("src:" + label,))
         if previous in self.rows:
             self.table.selection_set(previous)
@@ -353,6 +384,9 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self.selected_phone.set(row["phone"] if row else "")
         self.status_field.set(row["status"] if row else CONTACT_STATUSES[0])
         self.date_var.set(row["last_contact_date"] if row else "")
+        self.next_var.set(row.get("next_contact_date", "") if row else "")
+        self.plan_var.set(bool(self.next_var.get()))
+        self.invalid_var.set(bool(row and row.get("crm_invalid")))
         self.result.delete("1.0", "end")
         if row:
             self.result.insert("1.0", row["contact_result"])
@@ -365,7 +399,9 @@ class WorkQueueWindow(ctk.CTkToplevel):
         try:
             with connect_db() as con:
                 save_work_result(con, self.active_phone, self.status_field.get(),
-                                 self.result.get("1.0", "end-1c"), self.date_var.get().strip())
+                                 self.result.get("1.0", "end-1c"), self.date_var.get().strip(),
+                                 next_contact_date=self.next_var.get() if self.plan_var.get() else "",
+                                 crm_invalid=self.invalid_var.get())
         except ValueError as exc:
             messagebox.showerror("Не збережено", str(exc), parent=self)
             return False
@@ -377,6 +413,231 @@ class WorkQueueWindow(ctk.CTkToplevel):
             # Switching rows must finish before the main window repaints us.
             self.after_idle(self.on_change)
         return True
+
+    def toggle_followup(self):
+        if not self.active_phone:
+            self.plan_var.set(False)
+            return
+        self.mark_dirty()
+        if self.plan_var.get():
+            if not self.next_var.get():
+                self.next_var.set(dt.datetime.now().astimezone().date().isoformat())
+            self.open_calendar(followup=True)
+        else:
+            self.next_var.set("")
+
+    def _background(self, title, fn, done):
+        """Modal progress dialog; HTTP and SQLite work never block the Tk thread."""
+        if self._sync_busy:
+            return
+        self._sync_busy = True
+        window = ctk.CTkToplevel(self)
+        window.title(title)
+        window.geometry("410x120")
+        window.transient(self)
+        window.protocol("WM_DELETE_WINDOW", lambda: None)
+        ctk.CTkLabel(window, text=title + "…").pack(pady=17)
+        progress = ctk.CTkProgressBar(window, mode="indeterminate")
+        progress.pack(fill="x", padx=24, pady=6)
+        progress.start()
+        window.grab_set()
+        messages = queue.Queue()
+
+        def run():
+            try:
+                messages.put((True, fn()))
+            except SyncError as exc:
+                messages.put((False, str(exc)))
+            except Exception:
+                # Never display raw requests exceptions, which may contain secrets.
+                messages.put((False, "Неочікувана помилка. Дані CRM перевірте перед повтором."))
+
+        def poll():
+            try:
+                ok, value = messages.get_nowait()
+            except queue.Empty:
+                self.after(100, poll)
+                return
+            progress.stop()
+            window.grab_release()
+            window.destroy()
+            self._sync_busy = False
+            if ok:
+                done(value)
+            else:
+                messagebox.showerror("Bitrix24", value, parent=self)
+
+        threading.Thread(target=run, daemon=True).start()
+        self.after(100, poll)
+
+    def configure_crm(self):
+        if self._sync_busy:
+            return
+        url = simpledialog.askstring(
+            "Підключення Bitrix24",
+            "Вставте базовий HTTPS URL вхідного вебхука.\n"
+            "Рекомендовано персональний вебхук із правом CRM.\n"
+            "Ключ зберігається лише в цьому профілі Windows.",
+            show="*", parent=self)
+        if not url:
+            return
+
+        def check():
+            api = Bitrix(url)
+            profile = api.profile()
+            api.call("crm.lead.fields")
+            # User list is optional; a personal webhook works without user scope.
+            employees = [profile]
+            try:
+                employees += list(api.rows("user.get", filter={"ACTIVE": True}))
+            except SyncError:
+                pass
+            people = {str(p["ID"]): p for p in employees if str(p.get("ID", "")).isdigit()}
+            return profile, people, seal(url), api.portal
+
+        def choose(value):
+            profile, people, encrypted, portal = value
+            labels = {}
+            for uid, person in people.items():
+                labels[f"{uid} · {person.get('NAME', '')} {person.get('LAST_NAME', '')}".strip()] = uid
+            initial = next(k for k, v in labels.items() if v == str(profile["ID"]))
+            window = ctk.CTkToplevel(self)
+            window.title("Хто працює з PB-Radar?")
+            window.geometry("530x255")
+            window.transient(self)
+            ctk.CTkLabel(window, text=f"Портал: {portal}").pack(pady=(14, 5))
+            ctk.CTkLabel(window, text="Виберіть свій обліковий запис Bitrix24.").pack(pady=5)
+            field = ttk.Combobox(window, values=list(labels), state="readonly", width=55)
+            field.set(initial)
+            field.pack(padx=18, pady=6)
+            ctk.CTkLabel(window, text="Для кожного менеджера краще використовувати власний вебхук.\n"
+                         "Адміністративний вебхук не роздавайте співробітникам.",
+                         wraplength=480).pack(pady=6)
+
+            def store():
+                manager = labels[field.get()]
+                with connect_db() as con:
+                    write_setting(con, "bitrix_webhook_dpapi", encrypted)
+                    write_setting(con, "bitrix_account", json.dumps(
+                        {"portal": portal, "manager": manager,
+                         "profile": str(profile["ID"]), "label": field.get()},
+                        ensure_ascii=False))
+                window.destroy()
+                messagebox.showinfo("Bitrix24", "Підключення збережено. Тест читання успішний.\n"
+                                    "Запис перевірятиметься окремо при SYNC.", parent=self)
+
+            ctk.CTkButton(window, text="Зберегти підключення", command=store).pack(pady=12)
+            window.grab_set()
+
+        self._background("Перевірка підключення", check, choose)
+
+    def sync(self):
+        if self._sync_busy or not self._allow_leave():
+            return
+        with connect_db() as con:
+            encrypted = read_setting(con, "bitrix_webhook_dpapi")
+            raw = read_setting(con, "bitrix_account")
+            rows = [r for r in read_contacts(con) if r.get("crm_ready")]
+        if not encrypted or not raw:
+            messagebox.showinfo("Bitrix24", "Спочатку натисніть ⚙ CRM і підключіть свій акаунт.", parent=self)
+            return
+        try:
+            config = json.loads(raw)
+            url = unseal(encrypted)
+            manager = str(config["manager"])
+            portal = config["portal"]
+        except (SyncError, ValueError, KeyError, TypeError):
+            messagebox.showerror("Bitrix24", "Перевірте налаштування ⚙ CRM.", parent=self)
+            return
+        pending = [r for r in rows if r.get("crm_synced") != fingerprint(r, portal, manager)]
+        if not pending:
+            messagebox.showinfo("Bitrix24", "Немає нових збережених результатів для SYNC.", parent=self)
+            return
+        # Safe default: only update leads already created by the telephone system.
+        answer = messagebox.askyesnocancel(
+            "SYNC · режим", f"Збережено результатів для перевірки: {len(pending)}.\n"
+            "Створювати лід, якщо номера немає у CRM?\n"
+            "Так — дозволити створення. Ні — лише існуючі ліди (рекомендовано).\n"
+            "Усі зміни ще потрібно буде підтвердити.", default="no", parent=self)
+        if answer is None:
+            return
+        allow_create = answer
+
+        def preview():
+            api = Bitrix(url)
+            if api.portal != portal or str(api.profile()["ID"]) != config["profile"]:
+                raise SyncError("Змінилася авторизація. Перевірте ⚙ CRM.")
+            plans = []
+            for row in pending:
+                try:
+                    plan = proposal(api, row, manager, allow_create)
+                except SyncError as exc:
+                    plan = {"action": "skip", "reason": str(exc)}
+                plans.append((row, plan))
+            return plans
+
+        def review(plans):
+            window = ctk.CTkToplevel(self)
+            window.title("SYNC · Перевірка перед записом")
+            window.geometry("820x520")
+            window.transient(self)
+            ready = [(row, plan) for row, plan in plans if plan["action"] != "skip"]
+            ctk.CTkLabel(window, text=f"{config['label']} · до запису: {len(ready)} · пропусків: {len(plans)-len(ready)}").pack(pady=12)
+            report = ctk.CTkTextbox(window, wrap="word")
+            report.pack(fill="both", expand=True, padx=16, pady=(0, 12))
+            for row, plan in plans:
+                report.insert("end", f"{row['name']} · {row['phone']}\n"
+                              f"{plan['reason']}\n"
+                              f"Статус: {row['status']} · наступний контакт: {row.get('next_contact_date') or 'не заплановано'}\n"
+                              f"Коментар: {row.get('contact_result') or '—'}\n\n")
+            report.configure(state="disabled")
+
+            def write():
+                window.destroy()
+                def commit():
+                    api = Bitrix(url)
+                    if api.portal != portal or str(api.profile()["ID"]) != config["profile"]:
+                        raise SyncError("Змінилася авторизація. Запис скасовано.")
+                    results = []
+                    for row, plan in ready:
+                        try:
+                            lead_id = apply(api, row, manager, plan, allow_create)
+                            with connect_db() as con:
+                                con.execute("UPDATE work_items SET crm_synced=?,crm_lead_id=? WHERE phone=?",
+                                            (fingerprint(row, portal, manager), lead_id, row["phone"]))
+                            results.append((True, f"{row['name']}: лід #{lead_id}"))
+                        except SyncError as exc:
+                            results.append((False, f"{row['name']}: {exc}"))
+                        except Exception:
+                            results.append((False, f"{row['name']}: непідтверджений результат; перевірте CRM"))
+                    return results
+
+                def finished(results):
+                    self.on_change()
+                    self.refresh()
+                    done = sum(ok for ok, _ in results)
+                    dialog = ctk.CTkToplevel(self)
+                    dialog.title("Результат SYNC")
+                    dialog.geometry("680x420")
+                    dialog.transient(self)
+                    ctk.CTkLabel(dialog, text=f"Підтверджено: {done} · помилки: {len(results)-done}").pack(pady=10)
+                    log = ctk.CTkTextbox(dialog, wrap="word")
+                    log.pack(fill="both", expand=True, padx=14, pady=8)
+                    log.insert("end", "\n".join(("✓ " if ok else "! ") + line for ok, line in results))
+                    log.configure(state="disabled")
+                    ctk.CTkButton(dialog, text="Закрити", command=dialog.destroy).pack(pady=10)
+                    dialog.grab_set()
+
+                self._background("Синхронізація CRM", commit, finished)
+
+            buttons = ctk.CTkFrame(window, fg_color="transparent")
+            buttons.pack(fill="x", padx=16, pady=(0, 12))
+            ctk.CTkButton(buttons, text="Скасувати", command=window.destroy).pack(side="left")
+            ctk.CTkButton(buttons, text="Підтвердити запис", fg_color=ACCENT, command=write,
+                          state="normal" if ready else "disabled").pack(side="right")
+            window.grab_set()
+
+        self._background("Перевірка лідів у CRM", preview, review)
 
     def copy_phone(self):
         if self.active_phone:
