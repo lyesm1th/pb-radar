@@ -870,7 +870,8 @@ class App(ctk.CTk):
             region_rows = (category_rows if self.list_regions is None else
                            read_contacts(con, include_prozorro=self.show_prozorro.get(),
                                          categories=self.list_categories, regions=self.list_regions))
-        work_count = sum(bool(row["in_work"]) for row in all_rows)
+        completed_count = sum(bool(row.get("in_work") and row.get("completed_at")) for row in all_rows)
+        work_count = sum(bool(row["in_work"] and not row.get("completed_at")) for row in all_rows)
         self.work_btn.configure(text=f"▣  У роботі · {work_count}")
         if self.work_window is not None and self.work_window.winfo_exists():
             if not self.work_window.dirty:
@@ -938,7 +939,7 @@ class App(ctk.CTk):
             self.table.tag_configure("source:" + label, background=background)
         reviewed = sum(row["status"] != "Не опрацьований" for row in all_rows)
         self.count_text.set(f"Пошук: {len(groups)} фірм / {len(values)} номерів із {len(all_rows)}  ·  "
-                            f"У роботі: {work_count}  ·  Опрацьовані поза роботою: {reviewed}")
+                            f"У роботі: {work_count}  ·  Опрацьовано: {completed_count}  ·  Інші перевірені: {reviewed}")
         hidden = len(all_rows) - len(values)
         if hidden:
             reasons = [("джерело", excluded_source), ("напрямки", excluded_category),

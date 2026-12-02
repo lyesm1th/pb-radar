@@ -302,7 +302,8 @@ def connect_db(path: Path = DB_PATH) -> sqlite3.Connection:
                         ("crm_last_name", "TEXT NOT NULL DEFAULT ''"),
                         ("crm_post", "TEXT NOT NULL DEFAULT ''"),
                         ("crm_target_manager", "TEXT NOT NULL DEFAULT ''"),
-                        ("crm_target_portal", "TEXT NOT NULL DEFAULT ''")):
+                        ("crm_target_portal", "TEXT NOT NULL DEFAULT ''"),
+                        ("completed_at", "TEXT NOT NULL DEFAULT ''")):
         if column not in work_columns:
             con.execute(f"ALTER TABLE work_items ADD COLUMN {column} {ddl}")
     # One-time upgrade: the legacy checkbox was represented by any reviewed
@@ -470,6 +471,7 @@ def set_work_selected(con: sqlite3.Connection, phone: str, selected: bool,
         VALUES (?,?,?,?,?)
         ON CONFLICT(phone) DO UPDATE SET
             in_work=excluded.in_work,
+            completed_at='',
             company_id=CASE WHEN excluded.in_work=1 AND excluded.company_id>0
                             THEN excluded.company_id ELSE work_items.company_id END,
             selected_at=CASE WHEN excluded.in_work=1 AND work_items.in_work=0
@@ -554,9 +556,20 @@ def sort_work_contacts(rows: list[dict], field: str = "last_contact_date",
                                              str(row.get("phone") or ""))))
 
 
-def read_work_contacts(con: sqlite3.Connection) -> list[dict]:
-    """One visible representative of each selected phone, regardless of main filters."""
-    rows = [row for row in read_contacts(con) if row.get("in_work")]
+def set_work_completed(con: sqlite3.Connection, phone: str, completed: bool) -> None:
+    """Move between work and completed lists; preserve all CRM and contact data."""
+    item = con.execute("SELECT in_work FROM work_items WHERE phone=?", (phone,)).fetchone()
+    if not item or not item["in_work"]:
+        raise ValueError("Контакт не перебуває у робочому списку")
+    now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    con.execute("UPDATE work_items SET completed_at=?,updated_at=? WHERE phone=?",
+                (now if completed else "", now, phone))
+
+
+def read_work_contacts(con: sqlite3.Connection, *, completed: bool | None = False) -> list[dict]:
+    """Active or completed workspace; None returns both. Main filters do not apply."""
+    rows = [row for row in read_contacts(con) if row.get("in_work") and
+            (completed is None or bool(row.get("completed_at")) == completed)]
     return sorted(rows, key=lambda row: (row["work_updated_at"], row["phone"]), reverse=True)
 
 
@@ -598,6 +611,7 @@ def read_contacts(con: sqlite3.Connection, statuses: tuple[str, ...] = (),
                     COALESCE(v.evidence_url,'') AS evidence_url,
                     COALESCE(v.verified_at,'') AS verified_at,
                     COALESCE(w.in_work,0) AS in_work,
+                    COALESCE(w.completed_at,'') AS completed_at,
                     COALESCE(w.result_note,'') AS contact_result,
                     COALESCE(w.last_contact_date,'') AS last_contact_date,
                     COALESCE(w.updated_at,'') AS work_updated_at,

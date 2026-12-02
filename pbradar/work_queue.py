@@ -14,7 +14,7 @@ from tkinter import messagebox, ttk
 import customtkinter as ctk
 
 from .core import (CONTACT_STATUSES, connect_db, read_contacts, read_setting,
-                   read_work_contacts, save_work_result, set_work_selected,
+                   read_work_contacts, save_work_result, set_work_completed, set_work_selected,
                    sort_work_contacts, visible_link, write_setting)
 from .bitrix_sync import (Bitrix, SyncError, apply, explicit_fields, fingerprint, invalid,
                           lookup_phone, proposal, seal, target_manager, unseal)
@@ -57,6 +57,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self._manager_labels = {}
         self._manager_portal = ""
         self._manager_default = "Мій профіль"
+        self.completed_view = False
 
         top = ctk.CTkFrame(self, fg_color="transparent")
         top.pack(fill="x", padx=20, pady=(16, 9))
@@ -85,6 +86,17 @@ class WorkQueueWindow(ctk.CTkToplevel):
         right.pack(fill="both", expand=True)
         left.pack(side="left", fill="both", expand=True, padx=(0, 9))
 
+        tabs = ctk.CTkFrame(left, fg_color="transparent")
+        tabs.pack(fill="x", padx=12, pady=(12, 4))
+        self.work_tab = ctk.CTkButton(tabs, text="В роботі · 0", fg_color="#24528a",
+                                     command=lambda: self.switch_view(False))
+        self.work_tab.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self.completed_tab = ctk.CTkButton(tabs, text="Опрацьовано · 0", fg_color=PANEL_RAISED,
+                                          command=lambda: self.switch_view(True))
+        self.completed_tab.pack(side="left", fill="x", expand=True, padx=(4, 0))
+        self.archive_hint = tk.StringVar(value="☐ — перенести в «Опрацьовано»")
+        ctk.CTkLabel(left, textvariable=self.archive_hint, text_color=MUTED,
+                     font=(FONT, 11)).pack(anchor="w", padx=12)
         self.crm_summary = tk.StringVar(value="CRM: не перевірено")
         ctk.CTkLabel(left, textvariable=self.crm_summary, text_color=MUTED,
                      font=(FONT, 11), wraplength=650, justify="left").pack(anchor="w", padx=12, pady=(6, 0))
@@ -97,7 +109,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
 
         table_box = tk.Frame(left, bg=PANEL, highlightthickness=0)
         table_box.pack(fill="both", expand=True, padx=12, pady=(0, 12))
-        columns = ("name", "phone", "crm", "crm_owner", "crm_last", "status", "last_contact_date", "next_contact_date", "contact_result", "source")
+        columns = ("completed", "name", "phone", "crm", "crm_owner", "crm_last", "status", "last_contact_date", "next_contact_date", "contact_result", "source")
         style = ttk.Style(self)
         style.configure("PBWork.Treeview", background=PANEL, fieldbackground=PANEL,
                         foreground=TEXT, rowheight=31, font=(FONT, 10))
@@ -109,7 +121,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
                                   selectmode="browse", style="PBWork.Treeview")
         self.heading_titles = {}
         for key, title, width in (
-            ("name", "Компанія", 195), ("phone", "Телефон", 140),
+            ("completed", "Готово", 70), ("name", "Компанія", 195), ("phone", "Телефон", 140),
             ("crm", "Bitrix24", 132), ("crm_owner", "Відповідальний CRM", 190),
             ("crm_last", "Остання комунікація CRM", 185),
             ("status", "Поточний статус", 156),
@@ -118,8 +130,11 @@ class WorkQueueWindow(ctk.CTkToplevel):
             ("source", "Джерело", 115),
         ):
             self.heading_titles[key] = title
-            self.table.heading(key, text=title, command=lambda field=key: self.sort_by(field))
-            self.table.column(key, width=width, minwidth=65, stretch=False)
+            self.table.heading(key, text=title)
+            if key != "completed":
+                self.table.heading(key, command=lambda field=key: self.sort_by(field))
+            self.table.column(key, width=width, minwidth=65, stretch=False,
+                              anchor="center" if key == "completed" else "w")
         self.update_sort_headings()
         y = ttk.Scrollbar(table_box, orient="vertical", command=self.table.yview)
         x = ttk.Scrollbar(table_box, orient="horizontal", command=self.table.xview)
@@ -128,6 +143,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         x.pack(side="bottom", fill="x")
         self.table.pack(fill="both", expand=True)
         self.table.bind("<<TreeviewSelect>>", self.choose_row)
+        self.table.bind("<Button-1>", self.toggle_completed_row)
         for state, color, bg in (("new", "#8be6b0", "#16352d"),
                                  ("existing", "#ff9c9c", "#3b2029"),
                                  ("unknown", "#aebbd0", PANEL)):
@@ -377,11 +393,47 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self.dirty = False
         return True
 
+    def switch_view(self, completed):
+        if self._sync_busy or completed == self.completed_view or not self._allow_leave():
+            return
+        self.completed_view = completed
+        self.active_phone = None
+        self.refresh()
+
+    def toggle_completed_row(self, event):
+        if self.table.identify_region(event.x, event.y) != "cell" or self.table.identify_column(event.x) != "#1":
+            return
+        phone = self.table.identify_row(event.y)
+        if not phone or phone not in self.rows:
+            return "break"
+        if self._sync_busy or not self._allow_leave():
+            return "break"
+        try:
+            with connect_db() as con:
+                set_work_completed(con, phone, not self.completed_view)
+        except ValueError as exc:
+            messagebox.showerror("Контакти", str(exc), parent=self)
+            return "break"
+        if self.active_phone == phone:
+            self.active_phone = None
+        self.dirty = False
+        self.on_change()
+        self.refresh()
+        return "break"
+
     def refresh(self):
         if self.dirty:
             return  # Do not overwrite notes being typed by a manager.
         with connect_db() as con:
-            all_rows = read_work_contacts(con)
+            workspace = read_work_contacts(con, completed=None)
+        done_count = sum(bool(r.get("completed_at")) for r in workspace)
+        self.work_tab.configure(text=f"В роботі · {len(workspace) - done_count}",
+                                fg_color=PANEL_RAISED if self.completed_view else "#24528a")
+        self.completed_tab.configure(text=f"Опрацьовано · {done_count}",
+                                     fg_color="#24528a" if self.completed_view else PANEL_RAISED)
+        self.archive_hint.set("☑ — повернути у «В роботі»" if self.completed_view
+                              else "☐ — перенести в «Опрацьовано»")
+        all_rows = [r for r in workspace if bool(r.get("completed_at")) == self.completed_view]
         needle = self.search_var.get().casefold().strip()
         filtered = [
             row for row in all_rows
@@ -396,7 +448,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         else:
             ordered = sort_work_contacts(filtered, field, self.sort_descending)
         self.rows = {row["phone"]: row for row in ordered}
-        self.counter.set(f"В роботі: {len(all_rows)}  ·  Знайдено: {len(self.rows)}")
+        self.counter.set(f"{'Опрацьовано' if self.completed_view else 'В роботі'}: {len(all_rows)}  ·  Знайдено: {len(self.rows)}")
         previous = self.active_phone
         self._selection_lock = True
         for child in self.table.get_children():
@@ -404,7 +456,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         for row in self.rows.values():
             label = row.get("source_label") or source_label(row.get("source_url") or "")
             self.table.insert("", "end", iid=row["phone"],
-                              values=(row["name"], row["phone"], *self.crm_display(row["phone"]),
+                              values=("☑" if row.get("completed_at") else "☐", row["name"], row["phone"], *self.crm_display(row["phone"]),
                                       "⛔ " + row["status"] if invalid(row) else row["status"],
                                       row["last_contact_date"], row.get("next_contact_date", ""),
                                       row["contact_result"][:110], label),
