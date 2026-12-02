@@ -236,7 +236,7 @@ class App(ctk.CTk):
                                           width=110)
         self.new_sources_btn = self.button(toolbar, "Повний збір", self.start_catalog_search,
                                        "#24528a", width=145)
-        self.lun_btn = self.button(toolbar, "ЛУН · забудовники", self.start_lun,
+        self.lun_btn = self.button(toolbar, "Заповнити області", self.start_lun,
                                    "#24528a", width=145)
         self.osm_sites_btn = self.button(toolbar, "OSM · сайти", self.start_search, PANEL_RAISED, width=110)
         sources = ctk.CTkFrame(controls, fg_color="transparent")
@@ -846,7 +846,7 @@ class App(ctk.CTk):
 
         def work():
             found = scan_catalogs(
-                categories, regions, cancel=self.cancel,
+                categories, regions, cancel=self.cancel, append_only=True,
                 progress=lambda s: self.ui_event("message", s),
                 refresh=lambda: self.ui_event("refresh", None))
             lun_text = ""
@@ -858,7 +858,7 @@ class App(ctk.CTk):
                     lun_text = f" ЛУН: {lun['profiles']} профілів, нових {lun['new']}."
                 except RuntimeError as exc:
                     lun_text = f" ЛУН тимчасово недоступний: {exc}."
-            extra = scan_new_sources(categories, regions, cancel=self.cancel,
+            extra = scan_new_sources(categories, regions, cancel=self.cancel, append_only=True,
                                      progress=lambda s: self.ui_event("message", s),
                                      refresh=lambda: self.ui_event("refresh", None))
             lun_text += f" Нові джерела: +{extra['new']} номерів, повторів {extra['duplicates']}."
@@ -871,16 +871,27 @@ class App(ctk.CTk):
         self.run_task(work)
 
     def start_lun(self):
-        regions = set(REGIONS)
+        """Target underrepresented regions, not the whole existing database."""
         def work():
-            result = scan_lun(regions, cancel=self.cancel,
-                              progress=lambda s: self.ui_event("message", s),
-                              refresh=lambda: self.ui_event("refresh", None))
-            return (f"ЛУН: перевірено {result['profiles']:,} профілів із {result['total']:,}, "
-                    f"профілів із телефонами {result['with_phone']:,}, "
-                    f"нових унікальних номерів {result['new']:,}; "
-                    f"залишилось {result['remaining']:,}. Результат збережено.")
-
+            with connect_db() as con:
+                counts = region_coverage(con)
+            # Active business regions first; no target quotas or synthetic numbers.
+            eligible = set(REGIONS) - {"АР Крим", "м. Севастополь"}
+            target = set(sorted(eligible, key=lambda r: (counts.get(r,0),r))[:8])
+            # Always include economically important underrepresented markets.
+            target.update(r for r in ("м. Київ","Київська","Одеська","Дніпропетровська","Харківська")
+                          if counts.get(r,0)<100)
+            msg=lambda s: self.ui_event("message",s)
+            refresh=lambda: self.ui_event("refresh",None)
+            try:
+                lun=scan_lun(set(REGIONS),cancel=self.cancel,progress=msg,refresh=refresh,max_profiles=60)
+                summary=f"ЛУН: +{lun['new']} номерів, залишилось {lun['remaining']} профілів; недоступних регіональних сторінок {lun['regional_failed']}. "
+            except RuntimeError as exc:
+                summary=f"ЛУН: {exc}. "
+            catalogs=scan_catalogs({"Будівельні компанії","Архітектори"},target,
+                         cancel=self.cancel,progress=msg,refresh=refresh,
+                         max_pages_per_topic=1,append_only=True)
+            return summary+f"Каталоги: +{catalogs['new']} номерів, сторінок {catalogs['pages']}, недоступно/помилок {catalogs['unavailable']+catalogs['failed']}. Дані збережені."
         self.run_task(work)
 
     def start_search(self):

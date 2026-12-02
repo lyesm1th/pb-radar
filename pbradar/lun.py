@@ -11,16 +11,57 @@ import re
 import threading
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
-from urllib.parse import unquote, urlparse
+from urllib.parse import unquote, urlparse, urljoin, quote
+from collections import deque
+import datetime as dt
+import json
 
 from bs4 import BeautifulSoup
 
 from .catalogs import PoliteCatalogReader
-from .core import REGIONS, connect_db, normalize_url, parse_ua_phones, save_contact
+from .core import REGIONS, connect_db, normalize_url, parse_ua_phones, save_contact, region_coverage, read_setting, write_setting
 from .discovery import CAPITAL_CITIES
 
 LUN_COMPANIES = "https://lun.ua/sitemaps/company_uk.xml"
 LUN_LVIV_DEVELOPERS = "https://lun.ua/uk/забудовники-львова"
+# Public regional directory routes. Unavailable routes are reported, not fabricated as leads.
+REGIONAL_SLUGS = {
+    "м. Київ": "києва", "Одеська": "одеси", "Дніпропетровська": "дніпра",
+    "Харківська": "харкова", "Тернопільська": "тернополя", "Полтавська": "полтави",
+    "Рівненська": "рівного", "Львівська": "львова", "Вінницька": "вінниці",
+    "Івано-Франківська": "івано-франківська", "Волинська": "луцька",
+    "Житомирська": "житомира", "Закарпатська": "ужгорода", "Запорізька": "запоріжжя",
+    "Кіровоградська": "кропивницького", "Миколаївська": "миколаєва",
+    "Сумська": "сум", "Херсонська": "херсона", "Хмельницька": "хмельницького",
+    "Черкаська": "черкас", "Чернівецька": "чернівців", "Чернігівська": "чернігова",
+}
+
+
+def canonical_profile(url):
+    p = urlparse(urljoin("https://lun.ua/", url))
+    if p.scheme != "https" or p.hostname != "lun.ua" or p.query or p.fragment:
+        return ""
+    path = unquote(p.path).rstrip("/")
+    if not re.fullmatch(r"/uk/[^/]+", path):
+        return ""
+    return "https://lun.ua" + quote(path, safe="/-")
+
+
+def interleave_profiles(groups):
+    queues = [deque(group) for group in groups if group]
+    seen = set()
+    while queues:
+        next_round = []
+        for q in queues:
+            while q:
+                url = q.popleft()
+                if url not in seen:
+                    seen.add(url)
+                    yield url
+                    break
+            if q:
+                next_round.append(q)
+        queues = next_round
 
 PROJECT_REGIONS = {
     "lviv": "Львівська", "kyiv": "м. Київ", "odesa": "Одеська",
@@ -147,67 +188,89 @@ def parse_lun_developer(html: str, url: str) -> LunDeveloper | None:
 def scan_lun(regions: set[str], *, cancel: threading.Event | None = None,
              progress=None, refresh=None, reader: PoliteCatalogReader | None = None,
              db_path=None, max_profiles: int | None = None) -> dict[str, int]:
-    """Process LUN's public company sitemap incrementally and resume from cursor."""
-    # Display filters must not discard nationwide results while advancing a cursor.
+    """Nationwide, region-fair profile queue with durable per-URL completion."""
     regions = set(REGIONS)
     catalog = reader or PoliteCatalogReader()
-    result = {"profiles": 0, "with_phone": 0, "listed": 0, "new": 0,
-              "off_region": 0, "failed": 0, "total": 0, "remaining": 0}
-    profiles = []
-    if "Львівська" in regions:
-        response = catalog.get(LUN_LVIV_DEVELOPERS, cancel)
-        if response:
-            profiles = lun_lviv_profiles(str(response[1]))
+    result = dict(profiles=0, with_phone=0, listed=0, new=0, off_region=0,
+                  failed=0, total=0, remaining=0, cached=0, regional_failed=0)
+    if cancel and cancel.is_set():
+        raise InterruptedError()
     sitemap = catalog.get(LUN_COMPANIES, cancel, xml=True)
-    if not sitemap:
-        raise RuntimeError("Карта профілів ЛУН недоступна. Зачекай і повтори пошук.")
-    urls = parse_lun_sitemap(sitemap[1])
-    if not urls:
-        raise RuntimeError("ЛУН не повернув профілі забудовників у карті сайту")
-    result["total"] = len(urls)
+    sitemap_urls = parse_lun_sitemap(sitemap[1]) if sitemap else []
+    sitemap_set = {canonical_profile(u) for u in sitemap_urls} - {""}
+    now = dt.datetime.now(dt.timezone.utc)
+    def recent(value, days=7):
+        try:
+            return now-dt.datetime.fromisoformat(value)<dt.timedelta(days=days)
+        except (ValueError,TypeError):
+            return False
     with connect_db(db_path) if db_path is not None else connect_db() as con:
-        row = con.execute("SELECT offset FROM source_cursors WHERE source='lun:company_uk:nationwide:v2'").fetchone()
-        start = min(max(0, int(row["offset"])) if row and row["offset"].isdigit() else 0, len(urls) - 1)
-        # For a Lviv-only run, discover the known local developer profiles first.
-        # These can be collected immediately without waiting for the sitemap's
-        # countrywide ordering (Kyiv profiles commonly appear first).
-        for url in profiles:
+        counts = region_coverage(con)
+        regional_order = sorted(REGIONAL_SLUGS, key=lambda r: (counts.get(r,0), r))
+        groups = []
+        # Fetch each public first page at most once a week. No query pagination.
+        for region in regional_order:
             if cancel and cancel.is_set():
-                raise InterruptedError("Пошук зупинено")
-            response = catalog.get(url, cancel)
-            if not response:
-                result["failed"] += 1
-                continue
-            lead = parse_lun_developer(str(response[1]), url)
-            if lead:
-                _store_developer(con, lead, regions, result)
-            con.commit()
-        if profiles and refresh:
-            refresh()
-        remaining_limit = min(max_profiles if max_profiles is not None else len(urls), len(urls) - start)
-        for index in range(start, start + remaining_limit):
-            if cancel and cancel.is_set():
-                raise InterruptedError("Пошук зупинено")
-            url = urls[index]
-            response = catalog.get(url, cancel)
-            result["profiles"] += 1
-            if response:
-                lead = parse_lun_developer(str(response[1]), url)
-                if lead:
-                    _store_developer(con, lead, regions, result)
+                raise InterruptedError()
+            key = "lun:regional:v3:"+region
+            try:
+                cache=json.loads(read_setting(con,key,"{}"))
+            except ValueError:
+                cache={}
+            if recent(cache.get("at","")) and isinstance(cache.get("urls"),list):
+                urls = [canonical_profile(u) for u in cache["urls"] if isinstance(u,str)]
             else:
-                result["failed"] += 1
-            con.execute("""INSERT INTO source_cursors(source,offset,updated_at)
-                           VALUES('lun:company_uk:nationwide:v2',?,CURRENT_TIMESTAMP)
-                           ON CONFLICT(source) DO UPDATE SET offset=excluded.offset,
-                           updated_at=excluded.updated_at""", (str(index + 1 if index + 1 < len(urls) else 0),))
+                if progress:
+                    progress(f"ЛУН · регіональний каталог: {region}")
+                url="https://lun.ua/uk/забудовники-"+REGIONAL_SLUGS[region]
+                response=catalog.get(url,cancel)
+                urls=[]
+                if response:
+                    soup=response[1]
+                    # Explicit developer-card links plus sitemap-backed ordinary links.
+                    for anchor in soup.select("a[href]"):
+                        candidate=canonical_profile(anchor.get("href",""))
+                        if candidate and ("PremiumDevelopersCard" in anchor.get("class",[]) or candidate in sitemap_set):
+                            urls.append(candidate)
+                urls=list(dict.fromkeys(urls))
+                if urls:
+                    write_setting(con,key,json.dumps({"at":now.isoformat(),"urls":urls},ensure_ascii=False))
+                    con.commit()
+                else:
+                    result["regional_failed"]+=1
+            groups.append([u for u in urls if u])
+        ordered=list(interleave_profiles(groups))
+        regional_urls=set(ordered)
+        ordered.extend(u for u in dict.fromkeys(canonical_profile(x) for x in sitemap_urls) if u and u not in regional_urls)
+        if not ordered:
+            raise RuntimeError("ЛУН: не отримано жодного доступного профілю")
+        pending=[]
+        for url in ordered:
+            key="lun:profile:v3:"+url
+            if recent(read_setting(con,key)):
+                result["cached"]+=1
+            else:
+                pending.append(url)
+        result["total"]=len(ordered)
+        result["remaining"]=len(pending)
+        for url in pending[:max_profiles]:
+            if cancel and cancel.is_set():
+                raise InterruptedError()
+            response=catalog.get(url,cancel)
+            result["profiles"]+=1
+            lead=parse_lun_developer(str(response[1]),url) if response else None
+            if lead:
+                _store_developer(con,lead,regions,result)
+                write_setting(con,"lun:profile:v3:"+url,now.isoformat())
+                result["remaining"]-=1
+            else:
+                result["failed"]+=1
             con.commit()
-            result["remaining"] = len(urls) - (index + 1)
-            if refresh and result["profiles"] % 10 == 0:
+            if refresh and result["profiles"]%10==0:
                 refresh()
-            if progress and (result["profiles"] % 3 == 0 or index == start):
-                progress(f"ЛУН · профілі {index+1:,}/{len(urls):,} · залишилось {result['remaining']:,} "
-                         f"· з телефонами {result['with_phone']:,} · нових {result['new']:,}")
+            if progress:
+                progress(f"ЛУН · профілі {result['profiles']} · нових {result['new']} · "
+                         f"залишилось {result['remaining']} · помилок {result['failed']}")
     if refresh:
         refresh()
     return result

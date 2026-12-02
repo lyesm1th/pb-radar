@@ -16,7 +16,7 @@ from urllib.robotparser import RobotFileParser
 import requests
 from bs4 import BeautifulSoup
 
-from .core import CATEGORIES, REGIONS, connect_db, parse_ua_phones, save_contact
+from .core import CATEGORIES, REGIONS, connect_db, parse_ua_phones, save_contact, region_coverage
 from .discovery import USER_AGENT
 
 LIST_ORIGIN = "https://list.in.ua"
@@ -214,7 +214,7 @@ class PoliteCatalogReader:
 def scan_catalogs(categories: set[str], regions: set[str], *,
                   cancel: threading.Event | None = None, progress=None, refresh=None,
                   reader: PoliteCatalogReader | None = None,
-                  max_pages_per_topic: int = 30, db_path=None) -> dict[str, int]:
+                  max_pages_per_topic: int = 30, db_path=None, append_only: bool = False) -> dict[str, int]:
     """Scan independently accessible categories, persist per page, preserve statuses.
 
     The scanner is resumable: if stopped after 10 of 30 pages in a directory,
@@ -231,13 +231,15 @@ def scan_catalogs(categories: set[str], regions: set[str], *,
     priority_categories = ("Забудовники", "Будівельні компанії", "Генпідрядні організації",
                            "Проєктні організації", "Архітектори", "Архітектурні бюро")
     categories_order = priority_categories + tuple(c for c in CATEGORIES if c not in priority_categories)
-    regions_order = (("Львівська",) + tuple(r for r in REGIONS if r != "Львівська")
-                     if "Львівська" in regions else REGIONS)
-    for region in regions_order:
-        if region not in regions:
+    with connect_db(db_path) if db_path is not None else connect_db() as coverage_db:
+        counts = region_coverage(coverage_db)
+    regions_order = sorted(regions & set(REGIONS), key=lambda r: (counts.get(r,0),r))
+    # Cover each region for a category before moving to the next category.
+    for category in categories_order:
+        if category not in categories or category not in LIST_TOPICS:
             continue
-        for category in categories_order:
-            if category in categories and category in LIST_TOPICS:
+        for region in regions_order:
+            if region in CITIES:
                 tasks.append(("list", region, category,
                               list_url(CITIES[region], LIST_TOPICS[category])))
     result = {"groups": 0, "pages": 0, "listed": 0, "new": 0, "unavailable": 0, "failed": 0}
@@ -297,7 +299,8 @@ def scan_catalogs(categories: set[str], regions: set[str], *,
                     result["new"] += save_contact(con, lead.name, lead.category, lead.region,
                                                    lead.phone, source_url=lead.source_url,
                                                    role="Публічний номер компанії",
-                                                   activity="Каталог · чинність номера не перевірено")
+                                                   activity="Каталог · чинність номера не перевірено", append_only=append_only,
+                                                   expand_membership=append_only)
                     result["listed"] += 1
                 con.execute("""INSERT INTO source_cursors(source,offset,updated_at) VALUES(?,?,CURRENT_TIMESTAMP)
                                ON CONFLICT(source) DO UPDATE SET offset=excluded.offset,
