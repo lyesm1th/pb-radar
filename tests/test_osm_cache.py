@@ -126,15 +126,17 @@ class IndexTests(unittest.TestCase):
             self.assertEqual(count_osm_objects(source), (2, 1, 1))
             updates = []
             db = Path(folder) / "index.sqlite3"
-            count = build_osm_index(source, RegionIndex(ensure_regions()), db_path=db,
-                                    on_progress=lambda done, total: updates.append((done, total)))
+            with patch("pbradar.osm_index.count_osm_objects", side_effect=AssertionError("extra pass")):
+                count = build_osm_index(source, RegionIndex(ensure_regions()), db_path=db,
+                                        on_progress=lambda done, total: updates.append((done, total)))
             self.assertEqual(count, 2)
-            self.assertEqual(updates[0], (0, 4))
-            self.assertEqual(updates[-1], (4, 4))
+            self.assertEqual(updates[0], (0, 0))
+            self.assertEqual(updates[-1], (2, 2))
             import sqlite3
             with sqlite3.connect(db) as con:
                 metadata = dict(con.execute("SELECT key, value FROM meta"))
-            self.assertEqual(metadata["total_objects"], "4")
+            self.assertEqual(metadata["tagged_objects"], "2")
+            self.assertEqual(metadata["scan_mode"], "native_key_filter")
             self.assertEqual(metadata["relevant_candidates"], "2")
 
     def test_reuse_and_region_filter_without_rescan(self):

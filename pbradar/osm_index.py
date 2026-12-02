@@ -93,14 +93,13 @@ def build_osm_index(osm_path: Path, regions: RegionIndex, progress=None,
         with sqlite3.connect(db_path) as con:
             return con.execute("SELECT COUNT(*) FROM leads WHERE phones != '[]' OR website != ''").fetchone()[0]
 
+    if cancel is not None and cancel.is_set():
+        raise InterruptedError("Індексування зупинено")
+    source_before = _source_signature(osm_path)
     if progress:
-        progress("Готую точний лічильник OSM · один попередній швидкий прохід…")
-    nodes, ways, relations = count_osm_objects(osm_path, progress=progress, cancel=cancel)
-    total = nodes + ways + relations
-    if progress:
-        progress(f"OSM: усього {total:,} об'єктів. Починаю індексацію…")
+        progress("OSM: один прохід · відбираю лише потенційні організації…")
     if on_progress:
-        on_progress(0, total)
+        on_progress(0, 0)  # total is unknown until EOF; do not invent a percentage
 
     db_path.parent.mkdir(parents=True, exist_ok=True)
     stage = db_path.with_name(db_path.name + ".partial")
@@ -108,6 +107,9 @@ def build_osm_index(osm_path: Path, regions: RegionIndex, progress=None,
     stage.unlink(missing_ok=True)
     con = sqlite3.connect(stage)
     try:
+        # Disposable staging database: old index remains intact until atomic replacement.
+        con.execute("PRAGMA journal_mode=MEMORY")
+        con.execute("PRAGMA synchronous=OFF")
         con.executescript("""
             CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
             CREATE TABLE leads(
@@ -120,6 +122,9 @@ def build_osm_index(osm_path: Path, regions: RegionIndex, progress=None,
 
         class Handler(osmium.SimpleHandler):
             scanned = 0
+            nodes = 0
+            ways = 0
+            relations = 0
             found = 0
             with_phones = 0
             website_only = 0
@@ -130,20 +135,14 @@ def build_osm_index(osm_path: Path, regions: RegionIndex, progress=None,
 
             def _tick(self):
                 self.scanned += 1
-                if self.scanned % PROGRESS_EVERY:
-                    return
                 if cancel is not None and cancel.is_set():
                     raise InterruptedError("Індексування зупинено")
-                if on_progress:
-                    on_progress(self.scanned, total)
+                if self.scanned % 10_000:
+                    return
                 if progress:
-                    elapsed = time.monotonic() - self.started
-                    remaining = (elapsed / self.scanned * (total - self.scanned)) if total else 0
-                    eta = (f"~{round(remaining / 60)} хв" if remaining >= 120
-                           else f"~{round(remaining)} с")
-                    fraction = (100 * self.scanned / total) if total else 100
-                    progress(f"OSM-об'єкти {self.scanned:,} / {total:,} ({fraction:.1f}%) · "
-                             f"залишилось {eta} · кандидатів {self.relevant:,} · "
+                    elapsed = max(time.monotonic() - self.started, 0.001)
+                    progress(f"OSM: перевірено {self.scanned:,} об’єктів із потрібними тегами · "
+                             f"{self.scanned / elapsed:,.0f}/с · кандидатів {self.relevant:,} · "
                              f"з телефоном {self.with_phones:,} · лише сайт {self.website_only:,}")
 
             def _add(self, obj, region: str, tags: dict, groups: set[str], name: str):
@@ -168,30 +167,16 @@ def build_osm_index(osm_path: Path, regions: RegionIndex, progress=None,
                                      VALUES (?,?,?,?,?,?,?)""", row)
                 con.executemany("INSERT INTO lead_categories(lead_id,category) VALUES (?,?)",
                                 [(cur.lastrowid, group) for group in sorted(groups)])
-                if self.relevant % 400 == 0:
+                if self.relevant % 4000 == 0:
                     con.commit()
                     if progress:
                         progress(f"Індекс України: {self.relevant:,} кандидатів · "
                                  f"{self.with_phones:,} з телефоном · {self.website_only:,} лише із сайтом")
 
-            def _consider(self, obj, tags: dict, region: str):
-                name = osm_business_name(tags, obj.id)
-                if not name:
-                    return
-                groups = classify(name, tags)
-                if not groups:
-                    return
-                self.relevant += 1
-                self._add(obj, region, tags, groups, name)
-
             def node(self, node):
+                self.nodes += 1
                 self._tick()
                 if not node.location.valid():
-                    return
-                if not (node.tags.get("name") or node.tags.get("name:uk") or
-                        node.tags.get("name:en") or node.tags.get("name:ru") or node.tags.get("brand") or
-                        node.tags.get("operator") or node.tags.get("office") or
-                        node.tags.get("craft") or node.tags.get("company")):
                     return
                 tags = dict(node.tags)
                 name = osm_business_name(tags, node.id)
@@ -201,38 +186,47 @@ def build_osm_index(osm_path: Path, regions: RegionIndex, progress=None,
                     self._add(node, regions.at(node.location.lon, node.location.lat), tags, groups, name)
 
             def way(self, way):
+                self.ways += 1
                 self._tick()
-                if not way.tags:
-                    return
                 tags = dict(way.tags)
                 name = osm_business_name(tags, way.id)
-                if not name or not classify(name, tags):
+                groups = classify(name, tags) if name else set()
+                if not groups:
                     return
                 region = address_region(tags)
                 if region == "Не визначено":
-                    # The location index holds coordinates only in memory;
-                    # no second nationwide PBF or node-cache file is created.
                     for ref in way.nodes:
                         if ref.location.valid():
                             region = regions.at(ref.location.lon, ref.location.lat)
                             break
-                self._consider(way, tags, region)
+                self.relevant += 1
+                self._add(way, region, tags, groups, name)
 
             def relation(self, relation):
+                self.relations += 1
                 self._tick()
-                if not relation.tags:
-                    return
                 tags = dict(relation.tags)
-                self._consider(relation, tags, address_region(tags))
+                name = osm_business_name(tags, relation.id)
+                groups = classify(name, tags) if name else set()
+                if groups:
+                    self.relevant += 1
+                    self._add(relation, address_region(tags), tags, groups, name)
 
         handler = Handler()
-        handler.apply_file(str(osm_path), locations=True, idx="flex_mem")
+        # Native prefilter runs after the node-location cache sees all nodes.
+        # These are exactly the keys accepted by osm_business_name().
+        keys = ("name", "name:uk", "name:en", "name:ru", "brand", "operator", "office", "craft", "company")
+        handler.apply_file(str(osm_path), locations=True, idx="flex_mem",
+                           filters=[osmium.filter.KeyFilter(*keys)])
         if cancel is not None and cancel.is_set():
             raise InterruptedError("Індексування зупинено")
+        if _source_signature(osm_path) != source_before:
+            raise RuntimeError("Файл OSM змінився під час індексації")
+        total = handler.scanned
         if on_progress:
             on_progress(total, total)
         if progress:
-            progress(f"OSM {total:,} / {total:,} (100%) · формую індекс для швидкого пошуку…")
+            progress(f"OSM: перевірено {total:,} об’єктів із потрібними тегами · формую індекс…")
 
         con.executescript("""
             CREATE INDEX idx_leads_region ON leads(region);
@@ -242,8 +236,9 @@ def build_osm_index(osm_path: Path, regions: RegionIndex, progress=None,
         con.executemany("INSERT INTO meta(key,value) VALUES (?,?)",
                         [("version", INDEX_VERSION), ("source", source),
                          ("size", size), ("mtime_ns", mtime_ns),
-                         ("total_objects", str(total)), ("node_count", str(nodes)),
-                         ("way_count", str(ways)), ("relation_count", str(relations)),
+                         ("scan_mode", "native_key_filter"),
+                         ("tagged_objects", str(total)), ("tagged_node_count", str(handler.nodes)),
+                         ("tagged_way_count", str(handler.ways)), ("tagged_relation_count", str(handler.relations)),
                          ("relevant_candidates", str(handler.relevant)),
                          ("without_public_contacts", str(handler.no_contacts)),
                          ("with_public_phone", str(handler.with_phones)),

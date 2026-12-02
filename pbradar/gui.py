@@ -606,8 +606,12 @@ class App(ctk.CTk):
                 elif kind == "index_progress":
                     processed, total = value
                     self.progress.stop()
-                    self.progress.configure(mode="determinate")
-                    self.progress.set(min(1.0, processed / total) if total else 1.0)
+                    if total:
+                        self.progress.configure(mode="determinate")
+                        self.progress.set(min(1.0, processed / total))
+                    else:
+                        self.progress.configure(mode="indeterminate")
+                        self.progress.start()
                 elif kind == "refresh":
                     self.refresh()
                 elif kind == "done":
