@@ -3,6 +3,8 @@ name: Windows tests and release
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -17,6 +19,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt pytest
+      - run: python -m compileall -q pbradar tests
       - run: python -m pytest -q
 
   windows-build:
