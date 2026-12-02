@@ -338,8 +338,8 @@ class App(ctk.CTk):
                      font=(FONT, 10), anchor="w").pack(side="left", fill="x", expand=True)
         self.expand_btn = self.button(explanation_line, "Розгорнути групи", self.toggle_all_groups,
                                       PANEL_RAISED, width=130, height=27, side="right")
-        self.button(explanation_line, "Показати всю базу", self.show_all_contacts,
-                    PANEL_RAISED, width=130, height=27, side="right")
+        self.button(explanation_line, "Усі області й напрями", self.show_all_contacts,
+                    PANEL_RAISED, width=160, height=27, side="right")
         self.button(explanation_line, "Області · кількість", self.show_region_coverage,
                     PANEL_RAISED, width=138, height=27, side="right")
         self.button(explanation_line, "↻ Оновити список", self.update_list_filters,
@@ -575,7 +575,8 @@ class App(ctk.CTk):
         self.ownership_mode.set("Усі")
         self.cohort_var.set("Усі контакти")
         self.show_prozorro.set(False)
-        self.only_new.set(False)
+        # Reset geography and category, but never silently reveal reviewed numbers.
+        self.only_new.set(True)
         self.search_var.set("")
         self.change_visibility()
 
@@ -1215,6 +1216,7 @@ class App(ctk.CTk):
                 rows = read_contacts(con, ("Не опрацьований",) if self.only_new.get() else (),
                                      include_prozorro=self.show_prozorro.get(),
                                      categories=self.list_categories, regions=self.list_regions, cohort=self.cohort())
+            rows = [row for row in rows if not row["in_work"]]
             rows = filter_ownership(rows, self.ownership_mode.get())
             rows = filter_contacts(rows, self.search_var.get())
             export_csv(Path(path), rows)

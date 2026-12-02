@@ -339,6 +339,19 @@ def connect_db(path: Path = DB_PATH) -> sqlite3.Connection:
                        (SELECT c.company_id FROM contacts c
                         WHERE c.phone=work_items.phone ORDER BY c.id LIMIT 1), 0)
                    WHERE company_id=0""")
+    # Recover legacy inconsistent aliases once; do not change non-new outcomes.
+    if not con.execute("SELECT 1 FROM app_settings WHERE key='reviewed_aliases_v081'").fetchone():
+        con.execute("""UPDATE contacts AS c SET status=(
+                       SELECT other.status FROM contacts other
+                       WHERE other.phone=c.phone AND other.status<>'Не опрацьований'
+                       ORDER BY other.id LIMIT 1)
+                       WHERE c.status='Не опрацьований' AND EXISTS(
+                       SELECT 1 FROM contacts other WHERE other.phone=c.phone
+                       AND other.status<>'Не опрацьований')""")
+        con.execute("""UPDATE contacts SET status='Опрацьовано'
+                       WHERE status='Не опрацьований' AND EXISTS(
+                       SELECT 1 FROM work_items w WHERE w.phone=contacts.phone AND w.completed_at<>'')""")
+        con.execute("INSERT OR IGNORE INTO app_settings(key,value) VALUES('reviewed_aliases_v081','1')")
     return con
 
 
@@ -643,6 +656,12 @@ def set_work_completed(con: sqlite3.Connection, phone: str, completed: bool) -> 
     now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     con.execute("UPDATE work_items SET completed_at=?,updated_at=? WHERE phone=?",
                 (now if completed else "", now, phone))
+    if completed:
+        # A manager explicitly marked the card done, even without selecting a call outcome.
+        prior = con.execute("""SELECT status FROM contacts WHERE phone=? AND status<>'Не опрацьований'
+                               ORDER BY id LIMIT 1""", (phone,)).fetchone()
+        con.execute("UPDATE contacts SET status=? WHERE phone=? AND status='Не опрацьований'",
+                    (prior["status"] if prior else "Опрацьовано", phone))
 
 
 def read_work_contacts(con: sqlite3.Connection, *, completed: bool | None = False) -> list[dict]:
@@ -688,7 +707,14 @@ def read_contacts(con: sqlite3.Connection, statuses: tuple[str, ...] = (),
                      WHERE cc.company_id=p.id) AS category,
                     COALESCE((SELECT GROUP_CONCAT(cr.region, ', ') FROM company_regions cr
                               WHERE cr.company_id=p.id), p.region) AS region, c.phone,
-                    c.role, c.status, p.website, p.social, c.source_url, c.checked_at,
+                    c.role,
+                    CASE WHEN c.status<>'Не опрацьований' THEN c.status
+                         ELSE COALESCE((SELECT other.status FROM contacts other
+                                        WHERE other.phone=c.phone AND other.status<>'Не опрацьований'
+                                        ORDER BY other.id LIMIT 1),
+                                       CASE WHEN COALESCE(w.completed_at,'')<>'' THEN 'Опрацьовано'
+                                            ELSE c.status END) END AS status,
+                    p.website, p.social, c.source_url, c.checked_at,
                     p.activity, p.ownership, p.edrpou,
                     COALESCE(v.verification,'Не перевірено') AS verification,
                     COALESCE(v.verified_owner,'') AS verified_owner,
@@ -731,9 +757,12 @@ def read_contacts(con: sqlite3.Connection, statuses: tuple[str, ...] = (),
                  ) WHERE row_rank = 1
              )"""
     if statuses:
-        sql += " AND c.status IN (" + ",".join("?" for _ in statuses) + ")"
+        # Filter the resolved phone status, not the selected company's raw alias.
+        sql = "SELECT * FROM (" + sql + ") AS resolved WHERE status IN (" + ",".join("?" for _ in statuses) + ")"
         args.extend(statuses)
-    sql += " ORDER BY c.checked_at DESC, p.name"
+        sql += " ORDER BY checked_at DESC, name"
+    else:
+        sql += " ORDER BY c.checked_at DESC, p.name"
     records = [dict(row) for row in con.execute(sql, args)]
     for record in records:
         record["source_label"] = source_label(record.get("source_url", ""))
