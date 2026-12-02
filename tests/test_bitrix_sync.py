@@ -318,6 +318,22 @@ class LookupTests(unittest.TestCase):
         api.ids["LEAD"]=[13]
         self.assertEqual(proposal(api,row,"8")["action"],"skip")
 
+    def test_stage_update_requires_known_portal_stage(self):
+        class StageAPI(FakeAPI):
+            portal = "example.invalid"
+            def rows(self, method, **params):
+                if method == "crm.status.list":
+                    return iter([{"STATUS_ID":"IN_PROCESS","NAME":"В роботі"}])
+                return super().rows(method, **params)
+        api=StageAPI()
+        row=sample(crm_selected_lead="12",crm_selected_portal=api.portal,
+                   crm_stage="IN_PROCESS",status="Не опрацьований",contact_result="")
+        plan=proposal(api,row,"8")
+        self.assertIn("STATUS_ID",plan["conflicts"])
+        apply(api,row,"8",plan)
+        self.assertEqual(api.lead["STATUS_ID"],"IN_PROCESS")
+        self.assertEqual(proposal(api,{**row,"crm_stage":"UNKNOWN"},"8")["action"],"skip")
+
     def test_foreign_manager_is_not_marked_mine(self):
         api = ReadOnlyLookupAPI()
         api.ids["LEAD"] = [12]

@@ -264,8 +264,9 @@ def proposal(api, row, manager, allow_create=False):
     """Read-only plan; ambiguous results are never written automatically."""
     if invalid(row):
         return {"action": "skip", "reason": "Невалідний / не контактувати; CRM без змін"}
-    if row["status"] == "Не опрацьований" and not row.get("contact_result"):
-        return {"action": "skip", "reason": "Немає результату контакту"}
+    if row["status"] == "Не опрацьований" and not row.get("contact_result") and not (
+            row.get("crm_selected_lead") and explicit_fields(row)):
+        return {"action": "skip", "reason": "Немає результату контакту або змінених полів CRM"}
     ids = api.duplicates(row["phone"], "LEAD")
     selected = str(row.get("crm_selected_lead") or "")
     if selected:
@@ -281,7 +282,7 @@ def proposal(api, row, manager, allow_create=False):
         return {"action": "create", "reason": "Створити новий лід"} if allow_create else {
             "action": "skip", "reason": "Лід не знайдено; створення вимкнене"}
     lead = api.call("crm.lead.get", id=ids[0])
-    if not isinstance(lead, dict) or lead.get("STATUS_SEMANTIC_ID") != "P":
+    if not isinstance(lead, dict) or str(lead.get("ID")) != str(ids[0]) or lead.get("STATUS_SEMANTIC_ID") != "P":
         return {"action": "skip", "reason": "Лід закритий або статус не підтверджено"}
     name = str(lead.get("COMPANY_TITLE") or "").strip()
     company_names = {row["name"].strip().casefold(), str(row.get("crm_company") or "").strip().casefold()}

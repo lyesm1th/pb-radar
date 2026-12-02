@@ -61,6 +61,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self.completed_view = False
         self._lead_choices = {}
         self._lead_snapshot = {}
+        self._crm_edited = False
         self._selected_lead = ""
         self._selected_portal = ""
         self._stage_labels = {}
@@ -195,20 +196,20 @@ class WorkQueueWindow(ctk.CTkToplevel):
             self.crm_vars[key] = var
             ctk.CTkEntry(right, textvariable=var, placeholder_text=placeholder,
                          fg_color="#0d1727", border_color="#29445f").pack(fill="x", padx=16, pady=(2, 5))
-            var.trace_add("write", lambda *_: self.mark_dirty())
+            var.trace_add("write", lambda *_: self.mark_crm_dirty())
         ctk.CTkLabel(right, text="Стадія ліда в Bitrix24", text_color=MUTED,
                      font=(FONT, 11)).pack(anchor="w", padx=16)
         self.stage_var = tk.StringVar(value="—")
         self.stage_choice = ttk.Combobox(right, textvariable=self.stage_var, state="disabled")
         self.stage_choice.pack(fill="x", padx=16, pady=(2, 6))
-        self.stage_choice.bind("<<ComboboxSelected>>", lambda _: self.mark_dirty())
+        self.stage_choice.bind("<<ComboboxSelected>>", lambda _: self.mark_crm_dirty())
         ctk.CTkLabel(right, text="Відповідальний за лід", text_color=MUTED,
                      font=(FONT, 11)).pack(anchor="w", padx=16)
         self.manager_var = tk.StringVar(value=self._manager_default)
         self.manager_choice = ttk.Combobox(right, textvariable=self.manager_var,
                                           values=[self._manager_default], state="readonly")
         self.manager_choice.pack(fill="x", padx=16, pady=(3, 8))
-        self.manager_choice.bind("<<ComboboxSelected>>", lambda _: self.mark_dirty())
+        self.manager_choice.bind("<<ComboboxSelected>>", lambda _: self.mark_crm_dirty())
         ctk.CTkLabel(right, text="Назва компанії за замовчуванням — із радара.\n"
                      "Порожні поля не стирають дані CRM.", text_color=MUTED,
                      justify="left", font=(FONT, 10)).pack(anchor="w", padx=16, pady=(0, 8))
@@ -270,6 +271,11 @@ class WorkQueueWindow(ctk.CTkToplevel):
 
         self.protocol("WM_DELETE_WINDOW", self.close)
         self.refresh()
+
+    def mark_crm_dirty(self):
+        if not self._loading and self.active_phone:
+            self._crm_edited = True
+            self.mark_dirty()
 
     def mark_dirty(self, *, with_date: bool = False):
         if self._loading or not self.active_phone:
@@ -520,6 +526,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self.selected_phone.set(row["phone"] if row else "")
         self._lead_snapshot = {}
         self._snapshot_stage = ""
+        self._crm_edited = False
         self._stage_options = {}
         self._selected_lead = str(row.get("crm_selected_lead") or "") if row else ""
         self._selected_portal = str(row.get("crm_selected_portal") or "") if row else ""
@@ -551,7 +558,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self._lead_choices = {f"#{m['id']} · {m['title'] or 'Без назви'} · {m['manager']}": m for m in leads}
         self.lead_choice.configure(values=list(self._lead_choices),
                                    state="readonly" if leads else "disabled")
-        if self.dirty:
+        if self._crm_edited:
             return
         if self._selected_lead and self._selected_portal != portal:
             self.lead_var.set("Перевиберіть лід CRM")
@@ -593,7 +600,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         item = self._lead_choices.get(self.lead_var.get())
         if not item:
             return
-        if self.dirty and not messagebox.askyesno("Картка CRM",
+        if self._crm_edited and not messagebox.askyesno("Картка CRM",
                 "Замінити поля CRM даними вибраного ліда? Коментар та локальний статус залишаться.",
                 parent=self):
             self.lead_var.set(next((label for label,m in self._lead_choices.items() if str(m["id"])==self._selected_lead), "Оберіть лід"))
@@ -601,7 +608,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         row=self.rows.get(self.active_phone or "", {})
         draft = row if str(row.get("crm_selected_lead") or "") == str(item["id"]) and row.get("crm_selected_portal")==self._crm_config_key[0] else {}
         self.load_crm_lead(item,draft)
-        self.mark_dirty()
+        self.mark_crm_dirty()
 
     def save(self, reload=True):
         if not self.active_phone:
@@ -627,6 +634,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
             messagebox.showerror("Не збережено", str(exc), parent=self)
             return False
         self.dirty = False
+        self._crm_edited = False
         if reload:
             self.on_change()
             self.refresh()
@@ -844,7 +852,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         if not self._crm_pending:
             self.crm_summary.set("CRM: зелений — не знайдено · червоний — є запис · сірий — невідомо")
             return
-        batch = sorted(self._crm_pending)
+        batch = sorted(self._crm_pending, key=lambda phone: (phone != self.active_phone, phone))
         self._crm_pending.clear()
         self._crm_busy = True
         generation = self._crm_generation
@@ -1109,6 +1117,8 @@ class WorkQueueWindow(ctk.CTkToplevel):
                         if not any(str(p.get("ID")) == target and p.get("ACTIVE") not in (False, "N") for p in people):
                             raise SyncError("Обраний менеджер неактивний або недоступний.")
                     plan = proposal(api, row, target, allow_create)
+                    if plan["action"] == "update" and not row.get("crm_selected_lead"):
+                        plan = {"action": "skip", "reason": "Оберіть картку ліда у правій панелі та збережіть результат перед SYNC"}
                     if plan["action"] == "create":
                         with connect_db() as con:
                             previous = read_setting(con, "bitrix_create_attempt:" + portal + ":" + row["phone"])
