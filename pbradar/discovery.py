@@ -450,6 +450,36 @@ def read_site_numbers(url: str, reader: WebsiteReader) -> tuple[dict[str, str], 
         if not response:
             continue
         actual, soup = response
+        # Structured public Organization/LocalBusiness contact data, before scripts are removed.
+        for script in soup.select('script[type="application/ld+json"]')[:30]:
+            try:
+                data = json.loads(script.string or script.get_text())
+            except (ValueError, TypeError):
+                continue
+            items = data if isinstance(data, list) else [data]
+            for item in list(items):
+                if isinstance(item, dict) and isinstance(item.get("@graph"), list):
+                    items.extend(item["@graph"])
+            for item in items[:100]:
+                if not isinstance(item, dict):
+                    continue
+                kinds = item.get("@type", [])
+                kinds = [kinds] if isinstance(kinds, str) else kinds
+                if not isinstance(kinds, list) or not set(str(k).split("/")[-1] for k in kinds) & {
+                        "Organization", "LocalBusiness", "Corporation", "ProfessionalService",
+                        "GeneralContractor", "HomeAndConstructionBusiness"}:
+                    continue
+                points = item.get("contactPoint", [])
+                points = points if isinstance(points, list) else [points]
+                for record in [item, *points[:20]]:
+                    if not isinstance(record, dict):
+                        continue
+                    value = record.get("telephone", "")
+                    values = value if isinstance(value, list) else [value]
+                    for phone in values:
+                        if isinstance(phone, str):
+                            for number in parse_ua_phones(phone):
+                                results.setdefault(number, actual)
         for bad in soup(["script", "style", "svg", "noscript"]):
             bad.decompose()
         for a in soup.select("a[href^='tel:']"):
@@ -466,15 +496,15 @@ def read_site_numbers(url: str, reader: WebsiteReader) -> tuple[dict[str, str], 
                     activity = "Публікація за 180 днів"
             except ValueError:
                 pass
-        if len(pages) < 4:
+        if len(pages) < 6:
             for link in soup.find_all("a", href=True):
                 label = (link.get_text(" ", strip=True) + " " + link.get("href", "")).lower()
-                if not any(term in label for term in ("контакт", "contact", "зв'язок", "контакты", "про нас")):
+                if not any(term in label for term in ("контакт", "contact", "зв'язок", "контакты", "про нас", "about", "реквізит", "відділ продаж", "sales")):
                     continue
                 next_url = urljoin(actual, link["href"])
                 if urlparse(next_url).hostname == origin_host and next_url not in pages:
                     pages.append(next_url)
-                    if len(pages) >= 4:
+                    if len(pages) >= 6:
                         break
     return results, activity
 

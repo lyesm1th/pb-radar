@@ -31,6 +31,8 @@ from .discovery import (RegionIndex, WebsiteReader, download_ukraine_osm,
 from .lun import scan_lun
 from .osm_index import build_osm_index, find_indexed_leads, index_is_current, INDEX_FILE
 from .osm_storage import OSM_FILE, cleanup_abandoned_download, inspect_osm
+from .shared_osm import SHARED_INDEX, refresh_shared, shared_metadata
+from .osm_enrich import known_websites, enrich_website
 from .prozorro import read_cursor, scan_prozorro
 from .sources import SOURCE_STYLES, group_source_label, source_label
 from .verification import verify_saved
@@ -176,7 +178,7 @@ class App(ctk.CTk):
                                    "#24528a", width=145)
         sources = ctk.CTkFrame(controls, fg_color="transparent")
         sources.pack(fill="x", pady=(0, 8))
-        self.download_btn = self.button(sources, "↓   Завантажити / оновити OSM", self.download_osm,
+        self.download_btn = self.button(sources, "↓   Оновити індекс OSM", self.download_osm,
                                         "#24528a", height=31)
         self.source_btn = self.button(sources, "Власний PBF", self.choose_source,
                                       PANEL_RAISED, height=31)
@@ -587,6 +589,11 @@ class App(ctk.CTk):
 
     def refresh_osm_state(self):
         source = getattr(self, "custom_osm", OSM_FILE)
+        shared = shared_metadata() if source == OSM_FILE else {}
+        if shared:
+            self.osm_badge.configure(text="   OSM · спільний індекс ✓   ", text_color="#5fd7a2")
+            self.osm_detail.configure(text=f"OSM від {shared.get('osm_timestamp', '')[:10]} · без PBF · © OpenStreetMap contributors (ODbL)")
+            return
         state = inspect_osm(source)
         text = "OSM · " + state.status
         if index_is_current(source, INDEX_FILE):
@@ -681,23 +688,22 @@ class App(ctk.CTk):
             self.refresh_osm_state()
 
     def download_osm(self):
-        if not messagebox.askyesno("OSM · вся Україна", "Завантажити актуальний OSM-файл для всієї України (~1 ГБ)?\n\nПісля завантаження радар один раз створить швидкий індекс областей. При оновленні старий файл буде замінено, без накопичення копій."):
-            return
-
         def work():
-            self.ui_event("message", "Шукаю доступне джерело OSM для всієї України…")
-            source_name = download_ukraine_osm(OSM_FILE,
-                                               progress=lambda s: self.ui_event("message", s),
-                                               cancel=self.cancel)
-            self.ui_event("message", "Готую одноразовий індекс областей та організацій…")
-            count = build_osm_index(OSM_FILE, RegionIndex(ensure_regions()),
-                                    progress=lambda s: self.ui_event("message", s),
-                                    cancel=self.cancel,
-                                    on_progress=lambda done, total: self.ui_event("index_progress", (done, total)))
-            self.custom_osm = OSM_FILE
-            return (f"OSM України оновлено ({source_name}) · індекс готовий · "
-                    f"організацій: {count:,}. Можна шукати за областями.")
-
+            self.ui_event("message", "Завантажую готовий спільний індекс OSM…")
+            try:
+                changed = refresh_shared(progress=lambda s: self.ui_event("message", s), cancel=self.cancel)
+                self.custom_osm = OSM_FILE
+                return "Спільний індекс OSM оновлено." if changed else "Спільний індекс уже актуальний."
+            except InterruptedError:
+                raise
+            except Exception as exc:
+                if shared_metadata():
+                    self.custom_osm = OSM_FILE
+                    return "Сервер недоступний; збережено попередній спільний індекс."
+                if OSM_FILE.exists() and index_is_current(OSM_FILE):
+                    self.custom_osm = OSM_FILE
+                    return "Спільний індекс недоступний; використано наявний локальний."
+                raise RuntimeError("Спільний індекс ще недоступний. Можна вибрати власний PBF.") from exc
         self.run_task(work)
 
     def start_catalog_search(self):
@@ -757,8 +763,8 @@ class App(ctk.CTk):
         categories = {name for name, var in self.cat_vars.items() if var.get()}
         regions = {name for name, var in self.reg_vars.items() if var.get()}
         source = getattr(self, "custom_osm", OSM_FILE)
-        if not source.exists():
-            messagebox.showinfo("Потрібне джерело", "Спочатку завантаж дані України або вибери локальний OSM PBF файл.")
+        if source != OSM_FILE and not source.exists():
+            messagebox.showinfo("Потрібне джерело", "Вибраний PBF відсутній.")
             return
         if not categories or not regions:
             messagebox.showwarning("Фільтри", "Вибери хоча б одну категорію та область.")
@@ -767,20 +773,35 @@ class App(ctk.CTk):
         self.update_list_filters()
 
         def work():
-            if not index_is_current(source):
-                self.ui_event("message", "Вперше індексую OSM усієї України · це може тривати кілька хвилин…")
+            use_shared = False
+            if source == OSM_FILE:
+                try:
+                    refresh_shared(progress=lambda s: self.ui_event("message", s), cancel=self.cancel)
+                except InterruptedError:
+                    raise
+                except Exception:
+                    self.ui_event("message", "Спільний сервер недоступний; перевіряю збережені дані…")
+                use_shared = bool(shared_metadata())
+            if not use_shared and not source.exists():
+                raise RuntimeError("Індекс ще недоступний. Вибери власний PBF або онови спільний індекс.")
+            if not use_shared and not index_is_current(source):
+                self.ui_event("message", "Індексую власний локальний PBF…")
                 build_osm_index(source, RegionIndex(ensure_regions()),
                                 progress=lambda s: self.ui_event("message", s), cancel=self.cancel,
                                 on_progress=lambda done, total: self.ui_event("index_progress", (done, total)))
             self.ui_event("message", "Вибираю організації з локального індексу…")
-            leads = find_indexed_leads(source, categories, set() if all_regions else regions)
+            leads = find_indexed_leads(source, categories, set() if all_regions else regions,
+                                       db_path=SHARED_INDEX if use_shared else INDEX_FILE,
+                                       shared=use_shared, include_without_contacts=True)
             reader = WebsiteReader()
             checked_websites: dict[str, tuple[dict[str, str], str]] = {}
             found, new_count, sites_scanned = 0, 0, 0
             with connect_db() as con:
+                known = known_websites(con)
                 for pos, lead in enumerate(leads, 1):
                     if self.cancel.is_set():
                         raise InterruptedError()
+                    lead = enrich_website(lead, known)
                     numbers = {num: lead["source_url"] for num in lead["phones"]}
                     activity = "Невідомо"
                     if lead["website"] and (lead["website"] in checked_websites or

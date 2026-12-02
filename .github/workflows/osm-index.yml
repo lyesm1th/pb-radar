@@ -1,0 +1,49 @@
+name: Shared OSM index
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '25 4 * * *'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/osm-index.yml'
+      - 'scripts/publish_osm.py'
+      - 'pbradar/osm_index.py'
+      - 'pbradar/discovery.py'
+      - 'pbradar/core.py'
+      - 'pbradar/assets/ukraine-adm1.geojson'
+permissions:
+  contents: write
+concurrency:
+  group: shared-osm-index
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt pytest
+      - run: python -m pytest -q tests/test_osm_cache.py tests/test_shared_osm.py tests/test_discovery.py
+      - uses: actions/cache/restore@v4
+        with:
+          path: .osm-cache/ukraine.osm.pbf
+          key: osm-ukraine-pbf-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: osm-ukraine-pbf-v1-
+      - run: PYTHONPATH=. python scripts/publish_osm.py
+      - uses: actions/cache/save@v4
+        with:
+          path: .osm-cache/ukraine.osm.pbf
+          key: osm-ukraine-pbf-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Publish public OSM snapshot, not a software release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view osm-index-v3 >/dev/null 2>&1; then
+            gh release create osm-index-v3 --target "$GITHUB_SHA" --prerelease --latest=false --title "Shared Ukraine OSM index" --notes "Public OpenStreetMap-derived data only. © OpenStreetMap contributors, ODbL 1.0. https://www.openstreetmap.org/copyright . Source: Geofabrik. No CRM or manager data."
+          fi
+          gh release upload osm-index-v3 osm-publish/osm-index-*.sqlite3
+          gh release upload osm-index-v3 osm-publish/manifest.json --clobber

@@ -261,9 +261,15 @@ def build_osm_index(osm_path: Path, regions: RegionIndex, progress=None,
 
 def find_indexed_leads(osm_path: Path, selected_categories: set[str],
                        selected_regions: set[str], db_path: Path = INDEX_FILE,
-                       limit: int | None = None) -> list[dict]:
-    """Fast region/category query, entirely local after a successful index build."""
-    if not index_is_current(osm_path, db_path):
+                       limit: int | None = None, *, shared: bool = False,
+                       include_without_contacts: bool = False) -> list[dict]:
+    """Query local or validated shared index. Optional contactless candidates for enrichment."""
+    if shared:
+        from .shared_osm import shared_metadata
+        valid = bool(shared_metadata(db_path))
+    else:
+        valid = index_is_current(osm_path, db_path)
+    if not valid:
         raise RuntimeError("Індекс OSM відсутній або застарілий")
     if not selected_categories or (limit is not None and limit <= 0):
         return []
@@ -274,8 +280,9 @@ def find_indexed_leads(osm_path: Path, selected_categories: set[str],
     sql = ("SELECT DISTINCT leads.id,leads.name,leads.region,leads.categories,leads.website,"
            "leads.social,leads.phones,leads.source_url FROM leads "
            "JOIN lead_categories cats ON cats.lead_id=leads.id "
-           f"WHERE cats.category IN ({category_marks}) AND "
-           "(leads.phones != '[]' OR leads.website != '')")
+           f"WHERE cats.category IN ({category_marks})")
+    if not include_without_contacts:
+        sql += " AND (leads.phones != '[]' OR leads.website != '')"
     params: list = list(categories)
     if selected_regions:
         chosen = sorted(selected_regions & set(REGIONS))
