@@ -135,13 +135,20 @@ def ria_official_site(soup):
 
 
 def scan_new_sources(categories, regions, *, cancel=None, progress=None, refresh=None,
-                     db_path=None, reader=None):
+                     db_path=None, reader=None, source_only=None, append_only=False):
     catalog = reader or PoliteCatalogReader()
     result=Counter(new=0, duplicates=0, candidates=0, no_phone=0, unavailable=0)
     with connect_db(db_path) if db_path is not None else connect_db() as con:
         known = known_websites(con)
         sites = {}
         site_reader=WebsiteReader()
+        if cancel is not None:
+            original_get = site_reader.get
+            def checked_get(url):
+                if cancel.is_set():
+                    raise InterruptedError("Пошук зупинено")
+                return original_get(url)
+            site_reader.get = checked_get
         def consume(leads):
             for lead in leads:
                 if cancel is not None and cancel.is_set():
@@ -169,7 +176,7 @@ def scan_new_sources(categories, regions, *, cancel=None, progress=None, refresh
                 for phone, source in numbers.items():
                     added=save_contact(con,lead["name"],lead["category"],lead["region"],phone,
                                        website,source,role="Публічний номер компанії",
-                                       activity="Каталог · чинність номера не перевірено")
+                                       activity="Каталог · чинність номера не перевірено", append_only=append_only)
                     result["new" if added else "duplicates"]+=1
                     if source != lead["source_url"]:
                         # Preserve the directory association as additional evidence.
@@ -180,7 +187,7 @@ def scan_new_sources(categories, regions, *, cancel=None, progress=None, refresh
                     progress(f"Нові джерела: {result['candidates']} кандидатів · нових {result['new']} · повторів {result['duplicates']}")
                 if refresh and result["candidates"]%25==0:
                     refresh()
-        if "Дизайнери інтер'єру" in categories:
+        if source_only in (None, "DECOR.ua") and "Дизайнери інтер'єру" in categories:
             for page in range(1,31):
                 url=DECOR if page==1 else DECOR+f"-s-{page}"
                 response=catalog.get(url,cancel)
@@ -195,13 +202,13 @@ def scan_new_sources(categories, regions, *, cancel=None, progress=None, refresh
                 if not any(valid_link(actual,a["href"],"www.decor.ua",r"/catalog-services/l-ua-c-ukraine-t-int_design-s-"+str(page+1))
                            for a in soup.find_all("a",href=True)):
                     break
-        if categories & set().union(*KBU_TOPICS.values()):
+        if source_only in (None, "КБУ") and categories & set().union(*KBU_TOPICS.values()):
             response=catalog.get(KBU,cancel)
             if response:
                 consume(kbu_profiles(response[1]))
             else:
                 result["unavailable"]+=1
-        if "Забудовники" in categories:
+        if source_only in (None, "DIM.RIA") and "Забудовники" in categories:
             response=catalog.get(RIA,cancel)
             if not response:
                 result["unavailable"]+=1
@@ -232,6 +239,8 @@ def scan_new_sources(categories, regions, *, cancel=None, progress=None, refresh
         if categories & PARK_CATEGORIES:
             jobs.append(("Індустріальні парки", lambda: parks_leads(region_from_text,cancel)))
         for label, run in jobs:
+            if source_only is not None and label != source_only:
+                continue
             if cancel is not None and cancel.is_set():
                 raise InterruptedError("Пошук зупинено")
             if progress:

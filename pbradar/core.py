@@ -219,6 +219,7 @@ def connect_db(path: Path = DB_PATH) -> sqlite3.Connection:
             UNIQUE(company_id, phone)
         );
         CREATE INDEX IF NOT EXISTS idx_contacts_phone ON contacts(phone);
+        CREATE TABLE IF NOT EXISTS baseline_phones (phone TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS contact_sources (
             phone TEXT NOT NULL, source_url TEXT NOT NULL, first_seen TEXT NOT NULL,
             last_seen TEXT NOT NULL, PRIMARY KEY(phone,source_url)
@@ -296,6 +297,16 @@ def connect_db(path: Path = DB_PATH) -> sqlite3.Connection:
     con.execute("""INSERT OR IGNORE INTO company_regions(company_id,region)
                    SELECT p.id,p.region FROM companies p WHERE NOT EXISTS
                    (SELECT 1 FROM company_regions cr WHERE cr.company_id=p.id)""")
+    # Normalize old combined OSM categories without changing contact history.
+    if not con.execute("SELECT 1 FROM app_settings WHERE key='category_membership_v076'").fetchone():
+        for row in con.execute("SELECT company_id,category FROM company_categories WHERE category LIKE '%, %'").fetchall():
+            parts = [part.strip() for part in row["category"].split(", ")]
+            if all(part in CATEGORIES for part in parts):
+                con.executemany("INSERT OR IGNORE INTO company_categories(company_id,category) VALUES(?,?)",
+                                [(row["company_id"], part) for part in parts])
+                con.execute("DELETE FROM company_categories WHERE company_id=? AND category=?",
+                            (row["company_id"], row["category"]))
+        con.execute("INSERT OR IGNORE INTO app_settings(key,value) VALUES('category_membership_v076','1')")
     # Seamless upgrade for users who installed the earlier work-list build.
     work_columns = {item["name"] for item in con.execute("PRAGMA table_info(work_items)")}
     if "company_id" not in work_columns:
@@ -329,6 +340,33 @@ def connect_db(path: Path = DB_PATH) -> sqlite3.Connection:
                         WHERE c.phone=work_items.phone ORDER BY c.id LIMIT 1), 0)
                    WHERE company_id=0""")
     return con
+
+
+def prepare_baseline(path: Path = DB_PATH) -> int:
+    """SQLite online backup (including WAL), then freeze the pre-upgrade number set once."""
+    from contextlib import closing
+    backup = path.parent / "backups" / "contacts-before-0.7.6.sqlite3"
+    if path.exists():
+        with closing(sqlite3.connect(path, timeout=30)) as src:
+            settings = src.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_settings'").fetchone()
+            frozen = settings and src.execute("SELECT 1 FROM app_settings WHERE key='baseline_v076'").fetchone()
+            if not frozen and not backup.exists():
+                backup.parent.mkdir(parents=True, exist_ok=True)
+                stage = backup.with_suffix(".partial")
+                try:
+                    with closing(sqlite3.connect(stage)) as dst:
+                        src.backup(dst)
+                        if dst.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+                            raise RuntimeError("Резервна копія не пройшла перевірку")
+                    stage.replace(backup)
+                finally:
+                    stage.unlink(missing_ok=True)
+    with closing(connect_db(path)) as con, con:
+        if not con.execute("SELECT 1 FROM app_settings WHERE key='baseline_v076'").fetchone():
+            con.execute("INSERT OR IGNORE INTO baseline_phones(phone) SELECT DISTINCT phone FROM contacts")
+            con.execute("INSERT OR IGNORE INTO app_settings(key,value) VALUES('baseline_v076',?)",
+                        (dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),))
+        return con.execute("SELECT COUNT(*) FROM baseline_phones").fetchone()[0]
 
 
 def read_setting(con: sqlite3.Connection, key: str, default: str = "") -> str:
@@ -374,7 +412,8 @@ def mark_site_checked(con: sqlite3.Connection, website: str, phone_count: int) -
 def save_contact(con: sqlite3.Connection, name: str, category: str, region: str,
                  phone: str, website: str = "", source_url: str = "",
                  activity: str = "Невідомо", role: str = "Не визначено",
-                 social: str = "", ownership: str = "", edrpou: str = "") -> bool:
+                 social: str = "", ownership: str = "", edrpou: str = "",
+                 *, append_only: bool = False) -> bool:
     """Upsert phone and preserve its review status across searches and companies.
 
     Returns True only if this *phone number* has never been seen before, even
@@ -385,6 +424,12 @@ def save_contact(con: sqlite3.Connection, name: str, category: str, region: str,
         raise ValueError("Очікується один коректний український телефон")
     phone = normalized[0]
     now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+    if append_only and con.execute("SELECT 1 FROM contacts WHERE phone=? LIMIT 1", (phone,)).fetchone():
+        if source_url:
+            con.execute("""INSERT INTO contact_sources(phone,source_url,first_seen,last_seen)
+                           VALUES(?,?,?,?) ON CONFLICT(phone,source_url)
+                           DO UPDATE SET last_seen=excluded.last_seen""", (phone, source_url, now, now))
+        return False
     key = company_key(name, website, region)
     if ownership not in OWNERSHIP_TYPES:
         ownership = classify_ownership(name)
@@ -417,10 +462,13 @@ def save_contact(con: sqlite3.Connection, name: str, category: str, region: str,
             ownership=CASE WHEN companies.ownership_locked=1 THEN companies.ownership
                            WHEN excluded.ownership != 'Не визначено' THEN excluded.ownership
                            ELSE companies.ownership END
-    """, (key, name, category, region, website, social, source_url, now, activity, ownership, edrpou))
+        WHERE ? = 0
+    """, (key, name, category, region, website, social, source_url, now, activity, ownership, edrpou, int(append_only)))
     company_id = con.execute("SELECT id FROM companies WHERE company_key=?", (key,)).fetchone()[0]
-    con.execute("INSERT OR IGNORE INTO company_categories(company_id,category) VALUES(?,?)",
-                (company_id, category))
+    parts = [part.strip() for part in category.split(", ") if part.strip()]
+    memberships = parts if parts and all(part in CATEGORIES for part in parts) else [category]
+    con.executemany("INSERT OR IGNORE INTO company_categories(company_id,category) VALUES(?,?)",
+                    [(company_id, part) for part in memberships])
     if region and region != "Не визначено":
         con.execute("DELETE FROM company_regions WHERE company_id=? AND region='Не визначено'",
                     (company_id,))
@@ -593,13 +641,19 @@ def read_work_contacts(con: sqlite3.Connection, *, completed: bool | None = Fals
 def read_contacts(con: sqlite3.Connection, statuses: tuple[str, ...] = (),
                   *, include_prozorro: bool = True,
                   categories: set[str] | None = None,
-                  regions: set[str] | None = None) -> list[dict]:
+                  regions: set[str] | None = None,
+                  cohort: str = "all") -> list[dict]:
     # Show one row per number, prioritizing an already-reviewed association.
     # Filter before ranking: if a number belongs to two organizations, an
     # eligible category/region can still show it instead of silently losing it.
     # None = all; empty set = explicitly no categories/regions selected.
     clauses = ["(?=1 OR LOWER(c2.source_url) NOT LIKE '%prozorro.gov.ua%')"]
     args: list[str | int] = [int(include_prozorro)]
+    if cohort not in {"all", "old", "new"}:
+        raise ValueError("Невідомий набір контактів")
+    if cohort != "all":
+        exists = "EXISTS (SELECT 1 FROM baseline_phones bp WHERE bp.phone=c2.phone)"
+        clauses.append(exists if cohort == "old" else "NOT " + exists)
     for field, selected in (("category", categories), ("region", regions)):
         if selected is not None:
             if not selected:

@@ -21,7 +21,7 @@ from .branding import red_mark_icon
 from .catalogs import scan_catalogs
 from .core import (BASE_DIR, CATEGORIES, REGIONS, CONTACT_STATUSES, OWNERSHIP_FILTERS,
                    OWNERSHIP_TYPES, company_key, connect_db, copyable_contact_value,
-                   export_csv, filter_contacts, filter_ownership,
+                   export_csv, filter_contacts, filter_ownership, prepare_baseline,
                    group_contacts_by_company, mark_site_checked, parse_ua_phones,
                    read_column_widths, read_contacts,
                    read_setting, save_contact, set_company_ownership, set_phone_status,
@@ -34,6 +34,7 @@ from .osm_storage import OSM_FILE, cleanup_abandoned_download, inspect_osm
 from .shared_osm import SHARED_INDEX, refresh_shared, shared_metadata
 from .osm_enrich import known_websites, enrich_website
 from .new_sources import scan_new_sources
+from .supplement import supplement
 from .sources import SOURCE_STYLES, group_source_label, source_label
 from .verification import verify_saved
 
@@ -96,10 +97,32 @@ class App(ctk.CTk):
         self.expanded_groups: set[str] = set()
         self.list_categories: set[str] | None = None
         self.list_regions: set[str] | None = None
+        try:
+            self.baseline_count = prepare_baseline()
+        except Exception as exc:
+            messagebox.showerror("LeadHunt · резервна копія", f"Оновлення зупинено: {exc}", parent=self)
+            self.destroy()
+            raise
         self.build_ui()
         self.refresh()
         self.refresh_osm_state()
         self.after(150, self.poll)
+        if self.baseline_count:
+            self.after(1200, self.first_supplement)
+
+    def first_supplement(self):
+        if self.working:
+            return
+        with connect_db() as con:
+            if read_setting(con, "first_supplement_v076"):
+                return
+            write_setting(con, "first_supplement_v076", "started")
+        self.start_supplement()
+
+    def start_supplement(self):
+        self.run_task(lambda: supplement(self.cancel,
+                      progress=lambda s: self.ui_event("message", s),
+                      refresh=lambda: self.ui_event("refresh", None)))
 
     def build_ui(self):
         with connect_db() as con:
@@ -116,6 +139,8 @@ class App(ctk.CTk):
         self.ownership_mode = tk.StringVar(value=ownership_mode if ownership_mode in OWNERSHIP_FILTERS
                                            else OWNERSHIP_FILTERS[0])
         self.show_prozorro = tk.BooleanVar(value=source_enabled)
+        self.cohort_var = tk.StringVar(value="Усі контакти")
+        self._filter_after = None
         style = ttk.Style(self)
         style.theme_use("clam")
         style.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=TEXT,
@@ -169,12 +194,12 @@ class App(ctk.CTk):
         controls.pack(fill="x")
         toolbar = ctk.CTkFrame(controls, fg_color="transparent")
         toolbar.pack(fill="x", pady=(7, 9))
-        self.start_btn = self.button(toolbar, "▶   Радар · номери", self.start_catalog_search, ACCENT,
+        self.start_btn = self.button(toolbar, "▶   Доповнити базу", self.start_supplement, ACCENT,
                                      width=147)
         self.stop_btn = self.button(toolbar, "■   Зупинити", self.stop_search, PANEL_RAISED)
         self.osm_search_btn = self.button(toolbar, "OSM · пошук", self.start_search, PANEL_RAISED,
                                           width=110)
-        self.new_sources_btn = self.button(toolbar, "Нові джерела", self.start_new_sources,
+        self.new_sources_btn = self.button(toolbar, "Повний збір", self.start_catalog_search,
                                        "#24528a", width=145)
         self.lun_btn = self.button(toolbar, "ЛУН · забудовники", self.start_lun,
                                    "#24528a", width=145)
@@ -196,7 +221,7 @@ class App(ctk.CTk):
         status = ctk.CTkFrame(controls, fg_color=PANEL, corner_radius=12, height=62)
         status.pack(fill="x", pady=(0, 9))
         status.pack_propagate(False)
-        self.status_text = tk.StringVar(value="Готово. «Радар · номери» працює без OSM: збирає телефони з каталогів компаній.")
+        self.status_text = tk.StringVar(value="Готово. Доповнення не перечитує OSM, ЛУН та старі каталоги.")
         ctk.CTkLabel(status, textvariable=self.status_text, text_color=TEXT,
                      font=(FONT, 11), anchor="w").pack(fill="x", padx=15, pady=(8, 0))
         self.progress = ctk.CTkProgressBar(status, height=4, mode="indeterminate",
@@ -237,6 +262,11 @@ class App(ctk.CTk):
         ctk.CTkSwitch(visibility_line, text="Архів Prozorro", variable=self.show_prozorro,
                       command=self.change_visibility, progress_color=ACCENT,
                       button_color="#d5fdf6", font=(FONT, 11)).pack(side="left")
+        ctk.CTkOptionMenu(visibility_line, variable=self.cohort_var,
+                          values=["Усі контакти", "Стара база", "Нові після оновлення"],
+                          command=lambda _: self.refresh(), width=165,
+                          fg_color="#233a58", button_color="#2d5b81",
+                          font=(FONT, 11)).pack(side="left", padx=(12, 0))
         self.ownership_selected = ctk.CTkOptionMenu(
             visibility_line, values=list(OWNERSHIP_TYPES), command=self.change_ownership,
             width=172, fg_color="#233a58", button_color="#2d5b81",
@@ -323,6 +353,8 @@ class App(ctk.CTk):
                          font=(FONT, 10)).pack(side="left", padx=(0, 13))
         self.layout.bind("<ButtonRelease-1>", lambda _event: self.after(80, self.save_pane_ratios))
         self.after(250, self.restore_layout)
+        for var in (*self.cat_vars.values(), *self.reg_vars.values()):
+            var.trace_add("write", self.schedule_filter_update)
 
     def note_column_drag(self, event):
         self._dragging_separator = self.table.identify_region(event.x, event.y) == "separator"
@@ -500,20 +532,32 @@ class App(ctk.CTk):
         self._set_filters(self.cat_vars, True)
         self._set_filters(self.reg_vars, True)
         self.ownership_mode.set("Усі")
+        self.cohort_var.set("Усі контакти")
         self.show_prozorro.set(False)
         self.only_new.set(False)
         self.search_var.set("")
         self.change_visibility()
 
+    def cohort(self):
+        return {"Стара база": "old", "Нові після оновлення": "new"}.get(self.cohort_var.get(), "all")
+
+    def schedule_filter_update(self, *_):
+        if self._filter_after is not None:
+            self.after_cancel(self._filter_after)
+        self._filter_after = self.after(160, self.update_list_filters)
+
     def update_list_filters(self):
+        if self._filter_after is not None:
+            self.after_cancel(self._filter_after)
+            self._filter_after = None
         """Apply category/oblast checkboxes to saved records without a new scan."""
         categories = {name for name, var in self.cat_vars.items() if var.get()}
         regions = {name for name, var in self.reg_vars.items() if var.get()}
         self.list_categories = None if len(categories) == len(CATEGORIES) else categories
         self.list_regions = None if len(regions) == len(REGIONS) else regions
         self.refresh()
-        self.status_text.set(f"Список оновлено за вибором: напрямків {len(categories)}, "
-                             f"областей {len(regions)}. Базу номерів не змінено.")
+        if not self.working:
+            self.status_text.set(f"Фільтр: {len(categories)} напрямків · {len(regions)} областей. Без нового збору.")
 
     def toggle_all_groups(self):
         parents = [item for item in self.table.get_children() if self.table.get_children(item)]
@@ -709,12 +753,11 @@ class App(ctk.CTk):
         self.run_task(work)
 
     def start_catalog_search(self):
-        categories = {name for name, var in self.cat_vars.items() if var.get()}
-        regions = {name for name, var in self.reg_vars.items() if var.get()}
-        if not categories or not regions:
-            messagebox.showwarning("Фільтри", "Вибери хоча б одну категорію та область.")
+        categories, regions = set(CATEGORIES), set(REGIONS)
+        if not messagebox.askyesno("Повний збір",
+                "Запустити всі бізнес-каталоги, ЛУН і нові джерела по всій Україні?\n"
+                "Це довгий збір. OSM та звірка запускаються окремо."):
             return
-        self.update_list_filters()
 
         def work():
             found = scan_catalogs(
@@ -734,9 +777,7 @@ class App(ctk.CTk):
                                      progress=lambda s: self.ui_event("message", s),
                                      refresh=lambda: self.ui_event("refresh", None))
             lun_text += f" Нові джерела: +{extra['new']} номерів, повторів {extra['duplicates']}."
-            verification_summary = self.verify_after_source()
-            return (verification_summary
-                    + f"Каталоги: сторінок {found['pages']:,}, контактних записів "
+            return (f"Каталоги: сторінок {found['pages']:,}, контактних записів "
                     f"{found['listed']:,}, нових унікальних номерів {found['new']:,}. "
                     + lun_text + " "
                     + f"Недоступних розділів: {found['unavailable']:,}; помилок: {found['failed']:,}. "
@@ -867,15 +908,17 @@ class App(ctk.CTk):
 
     def refresh(self):
         self._search_after = None
+        cohort = self.cohort()
         with connect_db() as con:
             all_rows = read_contacts(con)
-            source_rows = read_contacts(con, include_prozorro=self.show_prozorro.get())
+            base_rows = all_rows if cohort == "all" else read_contacts(con, cohort=cohort)
+            source_rows = read_contacts(con, include_prozorro=self.show_prozorro.get(), cohort=cohort)
             category_rows = (source_rows if self.list_categories is None else
                              read_contacts(con, include_prozorro=self.show_prozorro.get(),
-                                           categories=self.list_categories))
+                                           categories=self.list_categories, cohort=cohort))
             region_rows = (category_rows if self.list_regions is None else
                            read_contacts(con, include_prozorro=self.show_prozorro.get(),
-                                         categories=self.list_categories, regions=self.list_regions))
+                                         categories=self.list_categories, regions=self.list_regions, cohort=cohort))
         completed_count = sum(bool(row.get("in_work") and row.get("completed_at")) for row in all_rows)
         work_count = sum(bool(row["in_work"] and not row.get("completed_at")) for row in all_rows)
         self.work_btn.configure(text=f"▣  У роботі · {work_count}")
@@ -884,7 +927,7 @@ class App(ctk.CTk):
                 self.work_window.refresh()
         # Contacts moved into work have their own window, independent of
         # search-region, source and status filters in the main radar.
-        all_rows = [row for row in all_rows if not row["in_work"]]
+        all_rows = [row for row in base_rows if not row["in_work"]]
         source_rows = [row for row in source_rows if not row["in_work"]]
         category_rows = [row for row in category_rows if not row["in_work"]]
         region_rows = [row for row in region_rows if not row["in_work"]]
@@ -1082,7 +1125,7 @@ class App(ctk.CTk):
             with connect_db() as con:
                 rows = read_contacts(con, ("Не опрацьований",) if self.only_new.get() else (),
                                      include_prozorro=self.show_prozorro.get(),
-                                     categories=self.list_categories, regions=self.list_regions)
+                                     categories=self.list_categories, regions=self.list_regions, cohort=self.cohort())
             rows = filter_ownership(rows, self.ownership_mode.get())
             rows = filter_contacts(rows, self.search_var.get())
             export_csv(Path(path), rows)
