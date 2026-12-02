@@ -323,6 +323,9 @@ def connect_db(path: Path = DB_PATH) -> sqlite3.Connection:
                         ("crm_post", "TEXT NOT NULL DEFAULT ''"),
                         ("crm_target_manager", "TEXT NOT NULL DEFAULT ''"),
                         ("crm_target_portal", "TEXT NOT NULL DEFAULT ''"),
+                        ("crm_selected_lead", "TEXT NOT NULL DEFAULT ''"),
+                        ("crm_selected_portal", "TEXT NOT NULL DEFAULT ''"),
+                        ("crm_stage", "TEXT NOT NULL DEFAULT ''"),
                         ("completed_at", "TEXT NOT NULL DEFAULT ''")):
         if column not in work_columns:
             con.execute(f"ALTER TABLE work_items ADD COLUMN {column} {ddl}")
@@ -595,7 +598,8 @@ def save_work_result(con: sqlite3.Connection, phone: str, status: str,
             raise ValueError("Некоректна дата наступного контакту") from exc
     if crm_details is not None:
         allowed = ("crm_title", "crm_company", "crm_first_name", "crm_last_name",
-                   "crm_post", "crm_target_manager", "crm_target_portal")
+                   "crm_post", "crm_target_manager", "crm_target_portal",
+                   "crm_selected_lead", "crm_selected_portal", "crm_stage")
         if set(crm_details) - set(allowed):
             raise ValueError("Невідоме поле CRM")
         crm_details = {k: str(crm_details.get(k) or "").strip() for k in allowed}
@@ -604,6 +608,11 @@ def save_work_result(con: sqlite3.Connection, phone: str, status: str,
         manager = crm_details["crm_target_manager"]
         if manager and (not manager.isdigit() or int(manager) <= 0 or not crm_details["crm_target_portal"]):
             raise ValueError("Оберіть менеджера CRM")
+        selected = crm_details["crm_selected_lead"]
+        if selected and (not selected.isdigit() or int(selected) <= 0 or not crm_details["crm_selected_portal"]):
+            raise ValueError("Некоректний вибір ліда CRM")
+        if crm_details["crm_stage"] and not selected:
+            raise ValueError("Спочатку оберіть існуючий лід CRM")
     item = con.execute("SELECT in_work FROM work_items WHERE phone=?", (phone,)).fetchone()
     if not item or not item["in_work"]:
         raise ValueError("Контакт не перебуває в роботі")
@@ -619,7 +628,8 @@ def save_work_result(con: sqlite3.Connection, phone: str, status: str,
                     (next_contact_date, None if crm_invalid is None else int(crm_invalid), phone))
     if crm_details is not None:
         con.execute("""UPDATE work_items SET crm_title=?,crm_company=?,crm_first_name=?,
-                    crm_last_name=?,crm_post=?,crm_target_manager=?,crm_target_portal=?,crm_ready=1
+                    crm_last_name=?,crm_post=?,crm_target_manager=?,crm_target_portal=?,
+                    crm_selected_lead=?,crm_selected_portal=?,crm_stage=?,crm_ready=1
                     WHERE phone=?""", (*[crm_details[k] for k in allowed], phone))
 
 
@@ -737,7 +747,10 @@ def read_contacts(con: sqlite3.Connection, statuses: tuple[str, ...] = (),
                     COALESCE(w.crm_last_name,'') AS crm_last_name,
                     COALESCE(w.crm_post,'') AS crm_post,
                     COALESCE(w.crm_target_manager,'') AS crm_target_manager,
-                    COALESCE(w.crm_target_portal,'') AS crm_target_portal
+                    COALESCE(w.crm_target_portal,'') AS crm_target_portal,
+                    COALESCE(w.crm_selected_lead,'') AS crm_selected_lead,
+                    COALESCE(w.crm_selected_portal,'') AS crm_selected_portal,
+                    COALESCE(w.crm_stage,'') AS crm_stage
              FROM contacts c JOIN companies p ON p.id=c.company_id
              LEFT JOIN contact_verifications v ON v.contact_id=c.id
              LEFT JOIN work_items w ON w.phone=c.phone

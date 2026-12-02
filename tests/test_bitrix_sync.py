@@ -284,6 +284,40 @@ class LookupTests(unittest.TestCase):
         self.assertFalse(result["mine"])
         self.assertEqual(result["matches"][0]["id"], 8)
 
+    def test_prefill_fields_from_exact_phone(self):
+        from pbradar.bitrix_sync import choose_lead, draft_fields
+        api = ReadOnlyLookupAPI()
+        api.ids["LEAD"] = [12]
+        api.cards[("LEAD", 12)] = {"ID":12,"TITLE":"CRM title","COMPANY_TITLE":"CRM company",
+                                   "NAME":"Олена","LAST_NAME":"Тест","POST":"Директор",
+                                   "STATUS_ID":"IN_PROCESS","STATUS_SEMANTIC_ID":"P","ASSIGNED_BY_ID":8}
+        result = lookup_phone(api,sample()["phone"],7)
+        item = choose_lead(result)
+        self.assertEqual(item["fields"]["crm_first_name"],"Олена")
+        self.assertEqual(item["stage"],"IN_PROCESS")
+        self.assertEqual(item["owner"],"8")
+        self.assertEqual(draft_fields({"crm_title":"CRM title","crm_first_name":"Іван"},item["fields"]),
+                         {"crm_title":"","crm_first_name":"Іван"})
+        api.ids["LEAD"]=[12,13]
+        api.cards[("LEAD",13)]={**api.cards[("LEAD",12)],"ID":13}
+        result=lookup_phone(api,sample()["phone"],7)
+        self.assertIsNone(choose_lead(result))
+        self.assertEqual(choose_lead(result,"13")["id"],13)
+
+    def test_explicit_lead_binding_is_rechecked(self):
+        api=FakeAPI()
+        api.portal="example.invalid"
+        api.ids["LEAD"]=[12,13]
+        api.lead["COMPANY_TITLE"]="Existing CRM company"
+        row=sample(crm_selected_lead="12",crm_selected_portal=api.portal,crm_first_name="Іван")
+        plan=proposal(api,row,"8")
+        self.assertEqual(plan["id"],12)
+        apply(api,row,"8",plan)
+        fields=next(p["fields"] for m,p in api.writes if m=="crm.lead.update")
+        self.assertEqual(fields,{"NAME":"Іван"})
+        api.ids["LEAD"]=[13]
+        self.assertEqual(proposal(api,row,"8")["action"],"skip")
+
     def test_foreign_manager_is_not_marked_mine(self):
         api = ReadOnlyLookupAPI()
         api.ids["LEAD"] = [12]

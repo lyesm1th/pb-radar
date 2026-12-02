@@ -158,7 +158,9 @@ def lookup_phone(api, phone, manager, cache=None):
                 item.update(owner=owner, manager=employee_label(api, owner, cache),
                             title=str(row.get("TITLE") or row.get("COMPANY_TITLE")
                                       or row.get("NAME") or ""),
-                            stage=str(row.get("STATUS_ID") or ""), readable=True)
+                            stage=str(row.get("STATUS_ID") or ""), readable=True,
+                            semantic=str(row.get("STATUS_SEMANTIC_ID") or ""),
+                            fields={key: str(row.get(field) or "") for key, field in CRM_FIELDS.items()})
                 raw = row.get("LAST_COMMUNICATION_TIME")
                 if not raw:
                     # Legacy CRM getters may omit communication time.
@@ -200,6 +202,30 @@ CRM_FIELDS = {"crm_title": "TITLE", "crm_company": "COMPANY_TITLE",
               "crm_first_name": "NAME", "crm_last_name": "LAST_NAME", "crm_post": "POST"}
 
 
+def lead_stages(api):
+    return {str(r["STATUS_ID"]): str(r.get("NAME") or r["STATUS_ID"])
+            for r in api.rows("crm.status.list", filter={"ENTITY_ID": "STATUS"}, order={"SORT": "ASC"})
+            if r.get("STATUS_ID")}
+
+
+def editable_leads(result):
+    return [m for m in result.get("matches", []) if m["kind"] == "LEAD" and m.get("readable")]
+
+
+def choose_lead(result, preferred=""):
+    leads = editable_leads(result)
+    if preferred:
+        return next((m for m in leads if str(m["id"]) == str(preferred)), None)
+    if len(leads) == 1 and not result.get("partial") and leads[0].get("semantic") == "P":
+        return leads[0]
+    return None
+
+
+def draft_fields(values, original):
+    return {key: value if value.strip() != original.get(key, "").strip() else ""
+            for key, value in values.items()}
+
+
 def target_manager(row, portal, default):
     target = str(row.get("crm_target_manager") or "")
     if target:
@@ -210,8 +236,11 @@ def target_manager(row, portal, default):
 
 
 def explicit_fields(row):
-    return {field: str(row.get(key) or "").strip() for key, field in CRM_FIELDS.items()
-            if str(row.get(key) or "").strip()}
+    fields = {field: str(row.get(key) or "").strip() for key, field in CRM_FIELDS.items()
+              if str(row.get(key) or "").strip()}
+    if row.get("crm_stage"):
+        fields["STATUS_ID"] = str(row["crm_stage"])
+    return fields
 
 
 def fingerprint(row, portal, manager):
@@ -221,6 +250,8 @@ def fingerprint(row, portal, manager):
     extra = explicit_fields(row)
     if extra or row.get("crm_target_manager"):
         payload.append([extra, row.get("crm_target_manager"), row.get("crm_target_portal")])
+    if row.get("crm_selected_lead"):
+        payload.append([row["crm_selected_lead"], row.get("crm_selected_portal")])
     return hashlib.sha256(json.dumps(payload,
                                      ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
@@ -236,8 +267,14 @@ def proposal(api, row, manager, allow_create=False):
     if row["status"] == "Не опрацьований" and not row.get("contact_result"):
         return {"action": "skip", "reason": "Немає результату контакту"}
     ids = api.duplicates(row["phone"], "LEAD")
-    if len(ids) > 1:
-        return {"action": "skip", "reason": "Кілька лідів з номером: " + ", ".join(map(str, ids))}
+    selected = str(row.get("crm_selected_lead") or "")
+    if selected:
+        if (row.get("crm_selected_portal") != getattr(api, "portal", None)
+                or not selected.isdigit() or int(selected) not in ids):
+            return {"action": "skip", "reason": "Вибраний лід більше не підтверджений за номером або порталом"}
+        ids = [int(selected)]
+    elif len(ids) > 1:
+        return {"action": "skip", "reason": "Кілька лідів з номером: оберіть потрібну картку"}
     if not ids:
         if api.duplicates(row["phone"], "CONTACT") or api.duplicates(row["phone"], "COMPANY"):
             return {"action": "skip", "reason": "Є контакт/компанія CRM; потрібна ручна прив'язка"}
@@ -248,15 +285,17 @@ def proposal(api, row, manager, allow_create=False):
         return {"action": "skip", "reason": "Лід закритий або статус не підтверджено"}
     name = str(lead.get("COMPANY_TITLE") or "").strip()
     company_names = {row["name"].strip().casefold(), str(row.get("crm_company") or "").strip().casefold()}
-    if name and name.casefold() not in company_names:
+    if not selected and name and name.casefold() not in company_names:
         return {"action": "skip", "reason": "Інша назва компанії в CRM: " + name}
     old = str(lead.get("ASSIGNED_BY_ID") or "")
     if not old.isdigit():
         return {"action": "skip", "reason": "Не вдалося перевірити відповідального"}
+    if row.get("crm_stage") and row["crm_stage"] not in lead_stages(api):
+        return {"action": "skip", "reason": "Обрана стадія CRM більше недоступна"}
     previous = {field: str(lead.get(field) or "") for field in explicit_fields(row)}
     conflicts = [field for field, value in explicit_fields(row).items()
                  if previous[field].strip() and previous[field].strip() != value]
-    return {"action": "update", "id": ids[0], "owner": old, "company": name,
+    return {"action": "update", "selected": bool(selected), "id": ids[0], "owner": old, "company": name,
             "title": str(lead.get("TITLE") or ""), "status": lead.get("STATUS_ID"),
             "previous": previous, "conflicts": conflicts,
             "reason": f"Лід #{ids[0]} · відповідальний {old} → {manager}"}
@@ -301,11 +340,11 @@ def apply(api, row, manager, approved, allow_create=False, before_create=None):
         lead_id = positive_id(api.call("crm.lead.add", fields=fields))
     else:
         lead_id = fresh["id"]
-        if not fresh["company"]:
+        if not fresh["selected"] and not fresh["company"]:
             fields["COMPANY_TITLE"] = row["name"]
         # A generic telephony title can be replaced, but meaningful titles stay intact.
         title = fresh["title"].strip().casefold()
-        if not title or re.match(r"^(вхідний|вихідний|incoming|outgoing) (дзвінок|call)(\s|$|:)", title):
+        if not fresh["selected"] and (not title or re.match(r"^(вхідний|вихідний|incoming|outgoing) (дзвінок|call)(\s|$|:)", title)):
             fields["TITLE"] = row["name"]
         fields.update({key: value for key, value in explicit_fields(row).items()
                        if fresh["previous"].get(key) != value})

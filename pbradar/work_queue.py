@@ -17,7 +17,8 @@ from .core import (CONTACT_STATUSES, connect_db, read_contacts, read_setting,
                    read_work_contacts, save_work_result, set_work_completed, set_work_selected,
                    sort_work_contacts, visible_link, write_setting)
 from .bitrix_sync import (Bitrix, SyncError, apply, explicit_fields, fingerprint, invalid,
-                          lookup_phone, proposal, seal, target_manager, unseal)
+                          lookup_phone, proposal, seal, target_manager, unseal,
+                          choose_lead, editable_leads, draft_fields, lead_stages)
 from .sources import SOURCE_STYLES, source_label
 
 BG = "#090f1c"
@@ -58,6 +59,13 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self._manager_portal = ""
         self._manager_default = "Мій профіль"
         self.completed_view = False
+        self._lead_choices = {}
+        self._lead_snapshot = {}
+        self._selected_lead = ""
+        self._selected_portal = ""
+        self._stage_labels = {}
+        self._stage_options = {}
+        self._snapshot_stage = ""
 
         top = ctk.CTkFrame(self, fg_color="transparent")
         top.pack(fill="x", padx=20, pady=(16, 9))
@@ -169,6 +177,12 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self.copy_button = ctk.CTkButton(right, text="Копіювати номер",
                                          fg_color=PANEL_RAISED, command=self.copy_phone)
         self.copy_button.pack(fill="x", padx=16, pady=(0, 8))
+        ctk.CTkLabel(right, text="Лід CRM за номером", text_color=MUTED,
+                     font=(FONT, 11)).pack(anchor="w", padx=16)
+        self.lead_var = tk.StringVar(value="Не перевірено")
+        self.lead_choice = ttk.Combobox(right, textvariable=self.lead_var, state="readonly")
+        self.lead_choice.pack(fill="x", padx=16, pady=(2, 6))
+        self.lead_choice.bind("<<ComboboxSelected>>", self.select_crm_lead)
         self.crm_vars = {}
         for key, title, placeholder in (
                 ("crm_title", "Назва ліда", "За замовчуванням — назва компанії"),
@@ -182,6 +196,12 @@ class WorkQueueWindow(ctk.CTkToplevel):
             ctk.CTkEntry(right, textvariable=var, placeholder_text=placeholder,
                          fg_color="#0d1727", border_color="#29445f").pack(fill="x", padx=16, pady=(2, 5))
             var.trace_add("write", lambda *_: self.mark_dirty())
+        ctk.CTkLabel(right, text="Стадія ліда в Bitrix24", text_color=MUTED,
+                     font=(FONT, 11)).pack(anchor="w", padx=16)
+        self.stage_var = tk.StringVar(value="—")
+        self.stage_choice = ttk.Combobox(right, textvariable=self.stage_var, state="disabled")
+        self.stage_choice.pack(fill="x", padx=16, pady=(2, 6))
+        self.stage_choice.bind("<<ComboboxSelected>>", lambda _: self.mark_dirty())
         ctk.CTkLabel(right, text="Відповідальний за лід", text_color=MUTED,
                      font=(FONT, 11)).pack(anchor="w", padx=16)
         self.manager_var = tk.StringVar(value=self._manager_default)
@@ -498,6 +518,13 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self.sync_status.set("Синхронізовано раніше" if row and row.get("crm_synced") else "")
         self.selected_name.set(row["name"] if row else "Оберіть контакт зліва")
         self.selected_phone.set(row["phone"] if row else "")
+        self._lead_snapshot = {}
+        self._snapshot_stage = ""
+        self._stage_options = {}
+        self._selected_lead = str(row.get("crm_selected_lead") or "") if row else ""
+        self._selected_portal = str(row.get("crm_selected_portal") or "") if row else ""
+        self.stage_var.set("—")
+        self.stage_choice.configure(state="disabled", values=[])
         self.update_crm_detail()
         for key, var in self.crm_vars.items():
             var.set(row.get(key, "") if row else "")
@@ -514,6 +541,67 @@ class WorkQueueWindow(ctk.CTkToplevel):
             self.result.insert("1.0", row["contact_result"])
         self.dirty = False
         self._loading = False
+        self.prefill_crm()
+
+    def prefill_crm(self):
+        row = self.rows.get(self.active_phone or "", {})
+        result = self._crm_results.get(self.active_phone or "", {})
+        portal = self._crm_config_key[0] if self._crm_config_key else ""
+        leads = editable_leads(result)
+        self._lead_choices = {f"#{m['id']} · {m['title'] or 'Без назви'} · {m['manager']}": m for m in leads}
+        self.lead_choice.configure(values=list(self._lead_choices),
+                                   state="readonly" if leads else "disabled")
+        if self.dirty:
+            return
+        if self._selected_lead and self._selected_portal != portal:
+            self.lead_var.set("Перевиберіть лід CRM")
+            return
+        match = choose_lead(result, self._selected_lead)
+        if not match:
+            self.lead_var.set("Оберіть лід" if leads else "Лідів не знайдено" if result.get("state") in ("new","existing") else "Очікую CRM")
+            return
+        self.load_crm_lead(match, row)
+
+    def load_crm_lead(self, item, draft=None):
+        draft = draft or {}
+        portal = self._crm_config_key[0] if self._crm_config_key else ""
+        if not portal:
+            return
+        self._loading = True
+        self._selected_lead, self._selected_portal = str(item["id"]), portal
+        self._lead_snapshot = item.get("fields", {}).copy()
+        self._snapshot_stage = item.get("stage", "")
+        self.lead_var.set(next((label for label, m in self._lead_choices.items() if m["id"] == item["id"]), ""))
+        for key,var in self.crm_vars.items():
+            var.set(draft.get(key) or self._lead_snapshot.get(key, ""))
+        self._stage_options = {f"{name} · {code}":code for code,name in self._stage_labels.items()}
+        if self._snapshot_stage and self._snapshot_stage not in self._stage_options.values():
+            self._stage_options[self._snapshot_stage] = self._snapshot_stage
+        stage = draft.get("crm_stage") or self._snapshot_stage
+        self.stage_choice.configure(values=list(self._stage_options),
+                state="readonly" if item.get("semantic")=="P" and self._stage_labels else "disabled")
+        self.stage_var.set(next((label for label,code in self._stage_options.items() if code==stage), stage or "—"))
+        owner = draft.get("crm_target_manager") or item.get("owner", "")
+        owner_portal = draft.get("crm_target_portal") or portal
+        if owner and owner_portal == portal and owner not in self._manager_labels.values():
+            self._manager_labels[f"{owner} · {item.get('manager','ID CRM')}"] = owner
+        self._manager_portal = portal
+        self.show_manager(owner, owner_portal)
+        self._loading = False
+
+    def select_crm_lead(self, _event=None):
+        item = self._lead_choices.get(self.lead_var.get())
+        if not item:
+            return
+        if self.dirty and not messagebox.askyesno("Картка CRM",
+                "Замінити поля CRM даними вибраного ліда? Коментар та локальний статус залишаться.",
+                parent=self):
+            self.lead_var.set(next((label for label,m in self._lead_choices.items() if str(m["id"])==self._selected_lead), "Оберіть лід"))
+            return
+        row=self.rows.get(self.active_phone or "", {})
+        draft = row if str(row.get("crm_selected_lead") or "") == str(item["id"]) and row.get("crm_selected_portal")==self._crm_config_key[0] else {}
+        self.load_crm_lead(item,draft)
+        self.mark_dirty()
 
     def save(self, reload=True):
         if not self.active_phone:
@@ -523,8 +611,13 @@ class WorkQueueWindow(ctk.CTkToplevel):
             target = self._manager_labels.get(choice, "")
             if choice != self._manager_default and not target:
                 raise ValueError("Перевиберіть відповідального зі списку CRM.")
-            details = {key: var.get() for key, var in self.crm_vars.items()}
-            details.update(crm_target_manager=target, crm_target_portal=self._manager_portal if target else "")
+            details = draft_fields({key: var.get() for key, var in self.crm_vars.items()}, self._lead_snapshot)
+            stage = self._stage_options.get(self.stage_var.get(), "")
+            if not self._lead_snapshot and self._selected_lead:
+                stage = self.rows.get(self.active_phone, {}).get("crm_stage", "")
+            details.update(crm_target_manager=target, crm_target_portal=self._manager_portal if target else "",
+                           crm_selected_lead=self._selected_lead, crm_selected_portal=self._selected_portal,
+                           crm_stage=stage if self._selected_lead and stage != self._snapshot_stage else "")
             with connect_db() as con:
                 save_work_result(con, self.active_phone, self.status_field.get(),
                                  self.result.get("1.0", "end-1c"), self.date_var.get().strip(),
@@ -672,6 +765,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
             self.table.item(phone, tags=("crm:" + self.crm_state(phone),))
         if phone == self.active_phone:
             self.update_crm_detail()
+            self.prefill_crm()
 
     def show_manager(self, target, portal):
         label = next((name for name, uid in self._manager_labels.items()
@@ -728,6 +822,9 @@ class WorkQueueWindow(ctk.CTkToplevel):
             self.crm_summary.set("CRM недоступна · перевірте підключення.")
             return
         if key != self._crm_config_key:
+            self._stage_labels = {}
+            self._manager_labels = {}
+            self._manager_portal = ""
             self._crm_config_key = key
             self._crm_stop.set()
             self._crm_stop = threading.Event()
@@ -768,6 +865,10 @@ class WorkQueueWindow(ctk.CTkToplevel):
                     messages.put(("@managers", employees))
                 except (SyncError, TypeError, ValueError, KeyError):
                     pass
+                try:
+                    messages.put(("@stages", lead_stages(api)))
+                except (SyncError, TypeError, ValueError, KeyError):
+                    pass
                 for phone in batch:
                     if stop.is_set():
                         return
@@ -797,6 +898,10 @@ class WorkQueueWindow(ctk.CTkToplevel):
                     if self._crm_pending:
                         self.schedule_crm([])
                     return
+                if phone == "@stages":
+                    self._stage_labels = result
+                    self.prefill_crm()
+                    continue
                 if phone == "@managers":
                     self.load_manager_choices(key[0], key[1], result)
                     continue
@@ -1034,8 +1139,13 @@ class WorkQueueWindow(ctk.CTkToplevel):
                         target = target_manager(row, portal, manager)
                         lead_id = apply(api, row, target, plan, allow_create, guard_create)
                         with connect_db() as con:
-                            con.execute("UPDATE work_items SET crm_synced=?,crm_lead_id=? WHERE phone=?",
-                                        (fingerprint(row, portal, target), lead_id, row["phone"]))
+                            clean = dict(row)
+                            for field in ("crm_title","crm_company","crm_first_name","crm_last_name","crm_post","crm_stage"):
+                                clean[field] = ""
+                            con.execute("""UPDATE work_items SET crm_synced=?,crm_lead_id=?,
+                                        crm_title='',crm_company='',crm_first_name='',crm_last_name='',crm_post='',crm_stage=''
+                                        WHERE phone=?""",
+                                        (fingerprint(clean, portal, target), lead_id, row["phone"]))
                         results.append((True, f"{row['name']}: лід #{lead_id}"))
                     except SyncError as exc:
                         results.append((False, f"{row['name']}: {exc}"))
@@ -1069,7 +1179,8 @@ class WorkQueueWindow(ctk.CTkToplevel):
             if only_phone and len(plans) == 1:
                 row, plan = plans[0]
                 if (plan["action"] == "update" and plan["owner"] == manager
-                        and target_manager(row, portal, manager) == manager and not plan.get("conflicts")):
+                        and target_manager(row, portal, manager) == manager and not plan.get("conflicts")
+                        and not row.get("crm_stage")):
                     send(plans)
                     return
                 if plan["action"] == "skip":
