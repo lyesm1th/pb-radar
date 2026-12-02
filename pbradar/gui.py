@@ -68,7 +68,7 @@ class App(ctk.CTk):
     def __init__(self):
         ctk.set_appearance_mode("dark")
         super().__init__()
-        self.title(f"LeadHunt · Радар контактів {__version__}")
+        self.title(f"LeadHunt {__version__}")
         self.geometry("1340x880")
         self.minsize(1050, 735)
         self.configure(fg_color=BG)
@@ -130,10 +130,8 @@ class App(ctk.CTk):
                      fg_color="transparent").pack(side="left")
         heading = ctk.CTkFrame(top, fg_color="transparent")
         heading.pack(side="left", padx=17)
-        ctk.CTkLabel(heading, text="LeadHunt · Пошук робочих контактів",
-                     text_color=TEXT, font=(FONT, 15, "bold")).pack(anchor="w")
-        ctk.CTkLabel(heading, text="Каталоги + ЛУН + OSM + Prozorro  ·  Bitrix24", text_color=MUTED,
-                     font=(FONT, 11)).pack(anchor="w", pady=(4, 0))
+        ctk.CTkLabel(heading, text="LeadHunt",
+                     text_color=TEXT, font=(FONT, 27, "bold")).pack(anchor="w")
         self.reset_layout_btn = ctk.CTkButton(
             top, text="↺", width=35, height=34, corner_radius=10,
             fg_color=PANEL_RAISED, hover_color="#315174", text_color=TEXT,
