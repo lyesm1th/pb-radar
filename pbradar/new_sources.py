@@ -121,6 +121,17 @@ def ria_profiles(soup, url, region):
                    website="",source_url=profile)
 
 
+def ria_official_site(soup):
+    urls=set()
+    for link in soup.find_all("a",href=True):
+        if link.get_text(" ",strip=True).casefold() not in {"сайт забудовника","офіційний сайт забудовника"}:
+            continue
+        target=urlsplit(link["href"])
+        if target.scheme in {"http","https"} and target.hostname and not target.hostname.endswith(("ria.com","riastatic.com")):
+            urls.add(normalize_url(link["href"]))
+    return next(iter(urls)) if len(urls)==1 else ""
+
+
 def scan_new_sources(categories, regions, *, cancel=None, progress=None, refresh=None,
                      db_path=None, reader=None):
     catalog = reader or PoliteCatalogReader()
@@ -141,15 +152,9 @@ def scan_new_sources(categories, regions, *, cancel=None, progress=None, refresh
                     if not lead["website"] and lead["source_url"].startswith("https://dom.ria.com/"):
                         profile=catalog.get(lead["source_url"],cancel)
                         if profile:
-                            urls=set()
-                            for link in profile[1].find_all("a",href=True):
-                                if link.get_text(" ",strip=True).casefold() not in {"сайт забудовника","офіційний сайт забудовника"}:
-                                    continue
-                                target=urlsplit(link["href"])
-                                if target.scheme in {"http","https"} and target.hostname and not target.hostname.endswith(("ria.com","riastatic.com")):
-                                    urls.add(normalize_url(link["href"]))
-                            if len(urls)==1:
-                                lead={**lead,"website":next(iter(urls))}
+                            website=ria_official_site(profile[1])
+                            if website:
+                                lead={**lead,"website":website}
                 numbers={n:lead["source_url"] for n in lead["phones"]}
                 website=lead["website"]
                 if website and not numbers:

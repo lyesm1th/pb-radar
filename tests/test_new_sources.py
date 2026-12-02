@@ -3,7 +3,7 @@ import unittest
 from pathlib import Path
 from bs4 import BeautifulSoup
 from pbradar.core import connect_db, save_contact, read_contacts, set_work_selected, set_phone_status
-from pbradar.new_sources import decor_profiles, kbu_profiles, ria_profiles, DECOR, RIA
+from pbradar.new_sources import decor_profiles, kbu_profiles, ria_profiles, ria_official_site, DECOR, RIA
 
 
 class NewSourcesTests(unittest.TestCase):
@@ -26,6 +26,12 @@ class NewSourcesTests(unittest.TestCase):
         soup=BeautifulSoup('<a href="/uk/zastroishchik-avalon-5239625/">Avalon</a><button>(063) xxx xx xx</button>',"html.parser")
         rows=list(ria_profiles(soup,RIA,"Львівська"))
         self.assertEqual(rows[0]["phones"],[])
+
+    def test_official_website_only(self):
+        soup=BeautifulSoup('<a href="https://example.org/">Сайт забудовника</a><a href="https://unrelated.org/">Реклама</a>',"html.parser")
+        self.assertEqual(ria_official_site(soup),"https://example.org/")
+        soup=BeautifulSoup('<a href="https://dom.ria.com/api/phone">Сайт забудовника</a>',"html.parser")
+        self.assertEqual(ria_official_site(soup),"")
 
     def test_cross_source_normalization_and_history(self):
         with tempfile.TemporaryDirectory() as folder:
