@@ -8,6 +8,7 @@ import json
 import sys
 import queue
 import threading
+import time
 import tkinter as tk
 import webbrowser
 from pathlib import Path
@@ -34,7 +35,7 @@ from .osm_storage import OSM_FILE, cleanup_abandoned_download, inspect_osm
 from .shared_osm import SHARED_INDEX, refresh_shared, shared_metadata
 from .osm_enrich import known_websites, enrich_website
 from .new_sources import scan_new_sources
-from .supplement import supplement
+from .supplement import supplement, format_duration, stage_status
 from .sources import SOURCE_STYLES, group_source_label, source_label
 from .verification import verify_saved
 
@@ -92,6 +93,10 @@ class App(ctk.CTk):
         self.events = queue.Queue()
         self.cancel = threading.Event()
         self.working = False
+        self.task_started = None
+        self.supplement_stage = None
+        self.supplement_start_count = None
+        self.total_phone_count = 0
         self.rows: dict[str, dict] = {}
         self.work_window = None
         self.expanded_groups: set[str] = set()
@@ -122,7 +127,8 @@ class App(ctk.CTk):
     def start_supplement(self):
         self.run_task(lambda: supplement(self.cancel,
                       progress=lambda s: self.ui_event("message", s),
-                      refresh=lambda: self.ui_event("refresh", None)))
+                      refresh=lambda: self.ui_event("refresh", None),
+                      on_stage=lambda stage: self.ui_event("supplement_stage", stage)))
 
     def build_ui(self):
         with connect_db() as con:
@@ -218,12 +224,15 @@ class App(ctk.CTk):
         self.import_btn = self.button(sources, "Імпорт CSV", self.import_contacts, PANEL_RAISED,
                                       height=31, side="right")
 
-        status = ctk.CTkFrame(controls, fg_color=PANEL, corner_radius=12, height=62)
+        status = ctk.CTkFrame(controls, fg_color=PANEL, corner_radius=12, height=88)
         status.pack(fill="x", pady=(0, 9))
         status.pack_propagate(False)
         self.status_text = tk.StringVar(value="Готово. Доповнення не перечитує OSM, ЛУН та старі каталоги.")
         ctk.CTkLabel(status, textvariable=self.status_text, text_color=TEXT,
                      font=(FONT, 11), anchor="w").pack(fill="x", padx=15, pady=(8, 0))
+        self.task_detail = tk.StringVar(value="")
+        ctk.CTkLabel(status, textvariable=self.task_detail, text_color="#9db4d2",
+                     font=(FONT, 10), anchor="w", height=18).pack(fill="x", padx=15)
         self.progress = ctk.CTkProgressBar(status, height=4, mode="indeterminate",
                                           fg_color="#20334c", progress_color=ACCENT)
         self.progress.pack(fill="x", padx=15, pady=(6, 0))
@@ -656,6 +665,14 @@ class App(ctk.CTk):
                 kind, value = self.events.get_nowait()
                 if kind == "message":
                     self.status_text.set(value)
+                elif kind == "supplement_stage":
+                    self.supplement_stage = value
+                    if self.supplement_start_count is None:
+                        self.supplement_start_count = self.total_phone_count - value["new"]
+                    self.progress.stop()
+                    self.progress.configure(mode="determinate")
+                    self.progress.set(1.0 if value.get("finished") else (value["index"]-1)/value["total"])
+                    self.update_task_detail()
                 elif kind == "index_progress":
                     processed, total = value
                     self.progress.stop()
@@ -668,6 +685,7 @@ class App(ctk.CTk):
                 elif kind == "refresh":
                     self.refresh()
                 elif kind == "done":
+                    self.finish_task_detail()
                     self.working = False
                     self.start_btn.configure(state="normal")
                     self.osm_search_btn.configure(state="normal")
@@ -677,10 +695,11 @@ class App(ctk.CTk):
                     self.download_btn.configure(state="normal")
                     self.source_btn.configure(state="normal")
                     self.progress.stop()
-                    self.progress.set(0)
+                    self.progress.set(1 if self.supplement_stage and self.supplement_stage.get("finished") else 0)
                     self.status_text.set(value)
                     self.refresh_osm_state()
                 elif kind == "error":
+                    self.finish_task_detail(error=True)
                     self.working = False
                     self.start_btn.configure(state="normal")
                     self.osm_search_btn.configure(state="normal")
@@ -690,19 +709,50 @@ class App(ctk.CTk):
                     self.download_btn.configure(state="normal")
                     self.source_btn.configure(state="normal")
                     self.progress.stop()
-                    self.progress.set(0)
+                    self.progress.set(1 if self.supplement_stage and self.supplement_stage.get("finished") else 0)
                     self.status_text.set(value)
                     self.refresh_osm_state()
                     messagebox.showerror("LeadHunt", value)
         except queue.Empty:
             pass
+        self.update_task_detail()
         self.after(150, self.poll)
+
+    def update_task_detail(self):
+        if not self.working or self.task_started is None:
+            return
+        now = time.monotonic()
+        elapsed = format_duration(now - self.task_started)
+        stage = self.supplement_stage
+        if stage and stage.get("finished"):
+            self.task_detail.set(f"Пройдено {stage['total']}/{stage['total']} джерел · +{stage['new']} номерів · час {elapsed} · часткових/недоступних: {stage['partial']}")
+        elif stage:
+            new = max(stage["new"], self.total_phone_count - self.supplement_start_count)
+            self.task_detail.set(f"{stage_status(stage, now, stopping=self.cancel.is_set())} · +{new} номерів · час {elapsed}")
+        else:
+            self.task_detail.set(f"Час роботи {elapsed} · " + ("зупинка після поточного запиту" if self.cancel.is_set() else "тривалість залежить від обсягу даних"))
+
+    def finish_task_detail(self, error=False):
+        if self.task_started is None:
+            return
+        elapsed = format_duration(time.monotonic()-self.task_started)
+        stage = self.supplement_stage
+        if stage and stage.get("finished") and not error:
+            self.task_detail.set(f"Пройдено {stage['total']}/{stage['total']} джерел · +{stage['new']} номерів · час {elapsed} · часткових/недоступних: {stage['partial']}")
+        else:
+            label = "Помилка" if error else "Зупинено" if self.cancel.is_set() else "Завершено"
+            self.task_detail.set(f"{label} · загальний час {elapsed}")
+        self.task_started = None
 
     def run_task(self, fn):
         if self.working:
             return
         self.working = True
+        self.task_started = time.monotonic()
+        self.supplement_stage = None
+        self.supplement_start_count = None
         self.cancel.clear()
+        self.update_task_detail()
         self.start_btn.configure(state="disabled")
         self.osm_search_btn.configure(state="disabled")
         self.lun_btn.configure(state="disabled")
@@ -919,6 +969,7 @@ class App(ctk.CTk):
             region_rows = (category_rows if self.list_regions is None else
                            read_contacts(con, include_prozorro=self.show_prozorro.get(),
                                          categories=self.list_categories, regions=self.list_regions, cohort=cohort))
+        self.total_phone_count = len(all_rows)
         completed_count = sum(bool(row.get("in_work") and row.get("completed_at")) for row in all_rows)
         work_count = sum(bool(row["in_work"] and not row.get("completed_at")) for row in all_rows)
         self.work_btn.configure(text=f"▣  У роботі · {work_count}")
