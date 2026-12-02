@@ -79,6 +79,8 @@ class WorkQueueWindow(ctk.CTkToplevel):
         editor = ctk.CTkFrame(content, fg_color=PANEL, width=365)
         editor.pack(side="right", fill="y", expand=False, padx=(9, 0))
         editor.pack_propagate(False)
+        footer = ctk.CTkFrame(editor, fg_color=PANEL)
+        footer.pack(side="bottom", fill="x")
         right = ctk.CTkScrollableFrame(editor, fg_color=PANEL)
         right.pack(fill="both", expand=True)
         left.pack(side="left", fill="both", expand=True, padx=(0, 9))
@@ -171,8 +173,9 @@ class WorkQueueWindow(ctk.CTkToplevel):
                                           values=[self._manager_default], state="readonly")
         self.manager_choice.pack(fill="x", padx=16, pady=(3, 8))
         self.manager_choice.bind("<<ComboboxSelected>>", lambda _: self.mark_dirty())
-        ctk.CTkLabel(right, text="Порожні поля не стирають дані CRM.", text_color=MUTED,
-                     font=(FONT, 10)).pack(anchor="w", padx=16, pady=(0, 8))
+        ctk.CTkLabel(right, text="Назва компанії за замовчуванням — із радара.\n"
+                     "Порожні поля не стирають дані CRM.", text_color=MUTED,
+                     justify="left", font=(FONT, 10)).pack(anchor="w", padx=16, pady=(0, 8))
         ctk.CTkLabel(right, text="Поточний статус", text_color=MUTED,
                      font=(FONT, 11)).pack(anchor="w", padx=16)
         self.status_field = ctk.CTkOptionMenu(
@@ -214,13 +217,13 @@ class WorkQueueWindow(ctk.CTkToplevel):
                       command=lambda: self.open_calendar(followup=True)).pack(side="right")
         ctk.CTkCheckBox(right, text="Невалідний · не надсилати в CRM", variable=self.invalid_var,
                        command=self.mark_dirty).pack(anchor="w", padx=16, pady=(0, 9))
-        self.save_button = ctk.CTkButton(right, text="Зберегти результат", fg_color=ACCENT,
+        self.save_button = ctk.CTkButton(footer, text="Зберегти локально", fg_color=PANEL_RAISED,
                                          command=self.save)
         self.save_button.pack(fill="x", padx=16, pady=(0, 8))
-        ctk.CTkButton(right, text="Зберегти та SYNC", fg_color="#21774c",
+        ctk.CTkButton(footer, text="Зберегти та SYNC", fg_color="#21774c",
                       command=self.sync_one).pack(fill="x", padx=16, pady=(0, 8))
         self.sync_status = tk.StringVar(value="")
-        ctk.CTkLabel(right, textvariable=self.sync_status, wraplength=300,
+        ctk.CTkLabel(footer, textvariable=self.sync_status, wraplength=300,
                      justify="left", text_color=MUTED).pack(fill="x", padx=16, pady=(0, 5))
         ctk.CTkButton(right, text="Відкрити сайт / джерело",
                       fg_color=PANEL_RAISED, command=self.open_link

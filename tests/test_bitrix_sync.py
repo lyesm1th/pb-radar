@@ -169,6 +169,24 @@ class BitrixTests(unittest.TestCase):
         self.assertEqual(api.lead["NAME"], "Іван")
         self.assertEqual(api.lead["TITLE"], "Проєкт")
 
+    def test_lead_details_persist_in_local_database(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "db.sqlite3"
+            phone = sample()["phone"]
+            details = {"crm_title": "Проєкт", "crm_company": "ТОВ Будова",
+                       "crm_first_name": "Олена", "crm_last_name": "Тест",
+                       "crm_post": "Архітектор", "crm_target_manager": "9",
+                       "crm_target_portal": "example.invalid"}
+            with connect_db(path) as con:
+                save_contact(con, "ТОВ Будова", "Забудовники", "Львівська", phone)
+                set_work_selected(con, phone, True)
+                save_work_result(con, phone, "Зацікавило", "КП", crm_details=details)
+            with connect_db(path) as con:
+                row = read_work_contacts(con)[0]
+                for k, v in details.items():
+                    self.assertEqual(row[k], v)
+                self.assertEqual(row["crm_ready"], 1)
+
     def test_fingerprint_changes_with_followup_or_account(self):
         row = sample()
         digest = fingerprint(row, "example.invalid", "7")
