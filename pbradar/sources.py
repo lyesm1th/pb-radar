@@ -8,6 +8,10 @@ SOURCE_STYLES = {
     "DECOR.ua": ("#f2b6d5", "#352335"),
     "КБУ": ("#a7c9fb", "#1c2a45"),
     "DIM.RIA": ("#a9dfb7", "#1e3428"),
+    "Будмапа": ("#e7c59c", "#352d22"),
+    "Rabotniki.ua": ("#d6b1f8", "#30253c"),
+    "KyivBuild": ("#a5cce8", "#223342"),
+    "Індустріальні парки": ("#92d6cb", "#183731"),
     "Prozorro": ("#e3c86d", "#322d1b"),
     "OSM": ("#80d7a0", "#183029"),
     "Сайт": ("#98b9ff", "#1b2b44"),
@@ -40,6 +44,14 @@ def source_label(url: str) -> str:
         return "КБУ"
     if host == "dom.ria.com":
         return "DIM.RIA"
+    if host == "budmapa.com.ua":
+        return "Будмапа"
+    if host == "rabotniki.ua":
+        return "Rabotniki.ua"
+    if host in {"kyivbuild.com.ua", "catalog.pe.com.ua"}:
+        return "KyivBuild"
+    if host == "data.gov.ua" and "8206ed0c-5911-4b88-9c7f-56c6fcd08660" in raw:
+        return "Індустріальні парки"
     if host == "prozorro.gov.ua" or host.endswith(".prozorro.gov.ua"):
         return "Prozorro"
     if host in {"osm.org", "openstreetmap.org"} or host.endswith(".openstreetmap.org"):

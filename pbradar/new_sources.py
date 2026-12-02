@@ -7,6 +7,8 @@ from .core import normalize_url, CATEGORIES, REGIONS, connect_db, parse_ua_phone
 from .catalogs import PoliteCatalogReader, CITIES
 from .discovery import CAPITAL_CITIES, name_region, WebsiteReader, read_site_numbers
 from .osm_enrich import known_websites, enrich_website
+from .extra_sources import (BUD_TOPICS, RAB_TOPICS, PARK_CATEGORIES, bud_leads,
+                            rab_leads, exhibitor_leads, parks_leads)
 
 DECOR = "https://www.decor.ua/catalog-services/l-ua-c-ukraine-t-int_design"
 KBU = "https://kbu.org.ua/chleny-konfederatsii"
@@ -220,6 +222,31 @@ def scan_new_sources(categories, regions, *, cancel=None, progress=None, refresh
                         result["unavailable"]+=1
                         continue
                     consume(ria_profiles(response[1],response[0],region))
+        jobs = []
+        if categories & set().union(*BUD_TOPICS.values()):
+            jobs.append(("Будмапа", lambda: bud_leads(catalog,categories,regions,region_from_text,cancel)))
+        if categories & set(RAB_TOPICS.values()):
+            jobs.append(("Rabotniki.ua", lambda: rab_leads(catalog,categories,regions,region_from_text,cancel,con)))
+        if categories:
+            jobs.append(("KyivBuild", lambda: exhibitor_leads(catalog,site_reader,categories,regions,region_from_text,known,cancel)))
+        if categories & PARK_CATEGORIES:
+            jobs.append(("Індустріальні парки", lambda: parks_leads(region_from_text,cancel)))
+        for label, run in jobs:
+            if cancel is not None and cancel.is_set():
+                raise InterruptedError("Пошук зупинено")
+            if progress:
+                progress(f"{label}: перевіряю публічні компанії та робочі телефони…")
+            before=result["new"]
+            try:
+                consume(run())
+            except InterruptedError:
+                raise
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                result["unavailable"]+=1
+                if progress:
+                    progress(f"{label}: недоступно або змінився формат ({str(exc)[:100]})")
+            if progress:
+                progress(f"{label}: нових номерів {result['new']-before}")
     if refresh:
         refresh()
     return dict(result)
