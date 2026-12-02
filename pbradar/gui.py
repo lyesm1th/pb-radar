@@ -238,6 +238,7 @@ class App(ctk.CTk):
                                        "#24528a", width=145)
         self.lun_btn = self.button(toolbar, "ЛУН · забудовники", self.start_lun,
                                    "#24528a", width=145)
+        self.osm_sites_btn = self.button(toolbar, "OSM · сайти", self.start_search, PANEL_RAISED, width=110)
         sources = ctk.CTkFrame(controls, fg_color="transparent")
         sources.pack(fill="x", pady=(0, 8))
         self.download_btn = self.button(sources, "↓   Оновити індекс OSM", self.download_osm,
@@ -720,6 +721,7 @@ class App(ctk.CTk):
                     self.working = False
                     self.start_btn.configure(state="normal")
                     self.osm_search_btn.configure(state="normal")
+                    self.osm_sites_btn.configure(state="normal")
                     self.lun_btn.configure(state="normal")
                     self.new_sources_btn.configure(state="normal")
                     self.verify_btn.configure(state="normal")
@@ -734,6 +736,7 @@ class App(ctk.CTk):
                     self.working = False
                     self.start_btn.configure(state="normal")
                     self.osm_search_btn.configure(state="normal")
+                    self.osm_sites_btn.configure(state="normal")
                     self.lun_btn.configure(state="normal")
                     self.new_sources_btn.configure(state="normal")
                     self.verify_btn.configure(state="normal")
@@ -786,6 +789,7 @@ class App(ctk.CTk):
         self.update_task_detail()
         self.start_btn.configure(state="disabled")
         self.osm_search_btn.configure(state="disabled")
+        self.osm_sites_btn.configure(state="disabled")
         self.lun_btn.configure(state="disabled")
         self.new_sources_btn.configure(state="disabled")
         self.verify_btn.configure(state="disabled")
