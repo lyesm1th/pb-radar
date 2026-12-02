@@ -235,16 +235,21 @@ def proposal(api, row, manager, allow_create=False):
 
 
 def note_text(row, manager):
-    lines = ["PB-Radar — результат контакту", "Компанія: " + row["name"],
-             "Статус: " + row["status"], "Менеджер Bitrix24: " + str(manager)]
-    for key, label in (("category", "Напрямок"), ("region", "Регіон"), ("website", "Сайт"),
-                       ("source_url", "Джерело"), ("last_contact_date", "Дата контакту"),
-                       ("contact_result", "Коментар"), ("next_contact_date", "Наступний контакт")):
-        if row.get(key):
-            lines.append(label + ": " + str(row[key]))
-    body = "\n".join(lines)
-    marker = "PB-Radar:" + hashlib.sha256(body.encode()).hexdigest()[:24]
-    return body + "\n" + marker, marker
+    """Only manager-authored text belongs in a timeline comment."""
+    return str(row.get("contact_result") or "").strip()
+
+
+def comment_matches(comment, note):
+    text = str(comment or "").replace("\r\n", "\n").strip()
+    normalized = note.replace("\r\n", "\n").strip()
+    if text == normalized:
+        return True
+    # Recognize old PB-Radar comments without editing or deleting them.
+    if not text.startswith("PB-Radar — результат контакту\n"):
+        return False
+    match = re.search(r"(?:^|\n)Коментар: (.*?)\n(?:Наступний контакт: [^\n]*\n)?PB-Radar:[0-9a-f]{24}$",
+                      text, flags=re.S)
+    return bool(match and match.group(1).strip() == normalized)
 
 
 def positive_id(value):
@@ -277,11 +282,12 @@ def apply(api, row, manager, approved, allow_create=False, before_create=None):
             fields.pop("ASSIGNED_BY_ID")
         if fields and api.call("crm.lead.update", id=lead_id, fields=fields) is not True:
             raise SyncError("Не підтверджено оновлення ліда")
-    note, marker = note_text(row, manager)
-    comments = api.rows("crm.timeline.comment.list", filter={"ENTITY_ID": lead_id, "ENTITY_TYPE": "lead"},
-                        select=["ID", "COMMENT"])
-    if not any(marker in str(c.get("COMMENT", "")) for c in comments):
-        positive_id(api.call("crm.timeline.comment.add", fields={"ENTITY_ID": lead_id, "ENTITY_TYPE": "lead", "COMMENT": note}))
+    note = note_text(row, manager)
+    if note:
+        comments = api.rows("crm.timeline.comment.list", filter={"ENTITY_ID": lead_id, "ENTITY_TYPE": "lead"},
+                            select=["ID", "COMMENT"])
+        if not any(comment_matches(c.get("COMMENT", ""), note) for c in comments):
+            positive_id(api.call("crm.timeline.comment.add", fields={"ENTITY_ID": lead_id, "ENTITY_TYPE": "lead", "COMMENT": note}))
     activities = list(api.rows("crm.activity.list",
                                filter={"OWNER_TYPE_ID": 1, "OWNER_ID": lead_id,
                                        "COMPLETED": "N", "SUBJECT": TODO_TITLE},

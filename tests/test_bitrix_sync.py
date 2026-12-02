@@ -71,7 +71,7 @@ class BitrixTests(unittest.TestCase):
         self.assertEqual(update["COMPANY_TITLE"], row["name"])
         self.assertEqual(update["TITLE"], row["name"])
         self.assertEqual(update["ASSIGNED_BY_ID"], 7)
-        self.assertIn("Запросили КП", api.comments[0]["COMMENT"])
+        self.assertEqual("Запросили КП", api.comments[0]["COMMENT"])
         self.assertEqual(api.writes[-1][1]["responsibleId"], 7)
         self.assertTrue(api.writes[-1][1]["deadline"].startswith("2027-01-12T18:00:00"))
         self.assertNotIn("crm.lead.add", [m for m, _ in api.writes])
@@ -85,6 +85,25 @@ class BitrixTests(unittest.TestCase):
         self.assertEqual(methods.count("crm.timeline.comment.add"), 1)
         self.assertEqual(methods.count("crm.activity.todo.add"), 1)
         self.assertEqual(methods.count("crm.activity.todo.update"), 1)
+
+    def test_only_manager_text_and_blank_notes(self):
+        api = FakeAPI()
+        row = sample(contact_result="  Перший рядок\nДругий рядок  ", category="Не додавати",
+                     region="Львівська", website="https://example.invalid")
+        apply(api, row, "7", proposal(api, row, "7"))
+        self.assertEqual(api.comments[0]["COMMENT"], "Перший рядок\nДругий рядок")
+        row = sample(contact_result="   ")
+        apply(api, row, "7", proposal(api, row, "7"))
+        self.assertEqual(len(api.comments), 1)
+
+    def test_legacy_comment_not_duplicated_after_upgrade(self):
+        api = FakeAPI()
+        api.comments.append({"COMMENT": "PB-Radar — результат контакту\nКомпанія: ТОВ Будова\n"
+                             "Коментар: Запросили КП\nНаступний контакт: 2027-01-12\n"
+                             "PB-Radar:1234567890abcdef12345678"})
+        row = sample()
+        apply(api, row, "7", proposal(api, row, "7"))
+        self.assertEqual(len(api.comments), 1)
 
     def test_invalid_multiple_closed_and_other_company_are_skipped(self):
         api = FakeAPI()

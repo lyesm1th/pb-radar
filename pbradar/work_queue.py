@@ -191,8 +191,11 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self.save_button = ctk.CTkButton(right, text="Зберегти результат", fg_color=ACCENT,
                                          command=self.save)
         self.save_button.pack(fill="x", padx=16, pady=(0, 8))
-        ctk.CTkButton(right, text="SYNC · тільки цей контакт", fg_color=PANEL_RAISED,
+        ctk.CTkButton(right, text="Зберегти та SYNC", fg_color="#21774c",
                       command=self.sync_one).pack(fill="x", padx=16, pady=(0, 8))
+        self.sync_status = tk.StringVar(value="")
+        ctk.CTkLabel(right, textvariable=self.sync_status, wraplength=300,
+                     justify="left", text_color=MUTED).pack(fill="x", padx=16, pady=(0, 5))
         ctk.CTkButton(right, text="Відкрити сайт / джерело",
                       fg_color=PANEL_RAISED, command=self.open_link
                       ).pack(fill="x", padx=16, pady=(0, 8))
@@ -411,6 +414,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
     def _show(self, row):
         self._loading = True
         self.active_phone = row["phone"] if row else None
+        self.sync_status.set("Синхронізовано раніше" if row and row.get("crm_synced") else "")
         self.selected_name.set(row["name"] if row else "Оберіть контакт зліва")
         self.selected_phone.set(row["phone"] if row else "")
         self.update_crm_detail()
@@ -809,9 +813,12 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self._background("Перевірка підключення", check, choose)
 
     def sync_one(self):
+        if self._sync_busy or not self.active_phone:
+            return
         phone = self.active_phone
-        if phone:
-            self.sync(only_phone=phone)
+        if not self.save(reload=False):
+            return
+        self.sync(only_phone=phone)
 
     def sync(self, only_phone=None):
         if self._sync_busy or not self._allow_leave():
@@ -836,16 +843,23 @@ class WorkQueueWindow(ctk.CTkToplevel):
         if not pending:
             messagebox.showinfo("Bitrix24", "Немає нових збережених результатів для SYNC.", parent=self)
             return
-        # Safe default: only update leads already created by the telephone system.
-        answer = messagebox.askyesnocancel(
-            "SYNC · режим", f"{'Один вибраний контакт' if only_phone else 'Пакетна синхронізація'}\n"
-            f"Збережено результатів для перевірки: {len(pending)}.\n"
-            "Створювати лід, якщо номера немає у CRM?\n"
-            "Так — дозволити створення. Ні — лише існуючі ліди (рекомендовано).\n"
-            "Усі зміни ще потрібно буде підтвердити.", default="no", parent=self)
-        if answer is None:
-            return
-        allow_create = answer
+        # Single-contact send checks creation in the same review dialog.
+        # Existing own leads can be sent immediately; new or foreign leads require approval.
+        if only_phone:
+            if invalid(pending[0]):
+                self.sync_status.set("Збережено локально · невалідний контакт, CRM без змін")
+                return
+            allow_create = True
+        else:
+            # Safe default for a batch: only update existing leads.
+            answer = messagebox.askyesnocancel(
+                "SYNC · режим", f"Пакетна синхронізація\nЗбережено результатів: {len(pending)}.\n"
+                "Створювати лід, якщо номера немає у CRM?\n"
+                "Так — дозволити створення. Ні — лише існуючі ліди (рекомендовано).\n"
+                "Усі зміни ще потрібно буде підтвердити.", default="no", parent=self)
+            if answer is None:
+                return
+            allow_create = answer
 
         def preview():
             api = Bitrix(url)
@@ -865,7 +879,66 @@ class WorkQueueWindow(ctk.CTkToplevel):
                 plans.append((row, plan))
             return plans
 
+        def send(selected):
+        def commit():
+            api = Bitrix(url)
+            if api.portal != portal or str(api.profile()["ID"]) != config["profile"]:
+                raise SyncError("Змінилася авторизація. Запис скасовано.")
+            results = []
+            for row, plan in selected:
+                try:
+                    def guard_create():
+                        # Record the intent before calling add. A timeout must
+                        # never trigger an automatic second add on this PC.
+                        key = "bitrix_create_attempt:" + portal + ":" + row["phone"]
+                        with connect_db() as con:
+                            if read_setting(con, key):
+                                raise SyncError("Попередня спроба створення; перевірте CRM.")
+                            write_setting(con, key, "1")
+
+                    lead_id = apply(api, row, manager, plan, allow_create, guard_create)
+                    with connect_db() as con:
+                        con.execute("UPDATE work_items SET crm_synced=?,crm_lead_id=? WHERE phone=?",
+                                    (fingerprint(row, portal, manager), lead_id, row["phone"]))
+                    results.append((True, f"{row['name']}: лід #{lead_id}"))
+                except SyncError as exc:
+                    results.append((False, f"{row['name']}: {exc}"))
+                except Exception:
+                    results.append((False, f"{row['name']}: непідтверджений результат; перевірте CRM"))
+            return results
+
+        def finished(results):
+            self.on_change()
+            self.refresh_crm()
+            done = sum(ok for ok, _ in results)
+            if only_phone:
+                self.sync_status.set(("✓ " if done else "Помилка: ") + results[0][1])
+                if done:
+                    return
+            dialog = ctk.CTkToplevel(self)
+            dialog.title("Результат SYNC")
+            dialog.geometry("680x420")
+            dialog.transient(self)
+            ctk.CTkLabel(dialog, text=f"Підтверджено: {done} · помилки: {len(results)-done}").pack(pady=10)
+            log = ctk.CTkTextbox(dialog, wrap="word")
+            log.pack(fill="both", expand=True, padx=14, pady=8)
+            log.insert("end", "\n".join(("✓ " if ok else "! ") + line for ok, line in results))
+            log.configure(state="disabled")
+            ctk.CTkButton(dialog, text="Закрити", command=dialog.destroy).pack(pady=10)
+            dialog.grab_set()
+
+        self._background("Синхронізація CRM", commit, finished)
+
         def review(plans):
+            if only_phone and len(plans) == 1:
+                row, plan = plans[0]
+                if plan["action"] == "update" and plan["owner"] == manager:
+                    send(plans)
+                    return
+                if plan["action"] == "skip":
+                    self.sync_status.set("CRM без змін: " + plan["reason"])
+                    messagebox.showinfo("SYNC", plan["reason"], parent=self)
+                    return
             window = ctk.CTkToplevel(self)
             window.title("SYNC · Перевірка перед записом")
             window.geometry("820x520")
@@ -903,50 +976,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
                     messagebox.showinfo("SYNC", "Немає підтверджених записів.", parent=window)
                     return
                 window.destroy()
-                def commit():
-                    api = Bitrix(url)
-                    if api.portal != portal or str(api.profile()["ID"]) != config["profile"]:
-                        raise SyncError("Змінилася авторизація. Запис скасовано.")
-                    results = []
-                    for row, plan in selected:
-                        try:
-                            def guard_create():
-                                # Record the intent before calling add. A timeout must
-                                # never trigger an automatic second add on this PC.
-                                key = "bitrix_create_attempt:" + portal + ":" + row["phone"]
-                                with connect_db() as con:
-                                    if read_setting(con, key):
-                                        raise SyncError("Попередня спроба створення; перевірте CRM.")
-                                    write_setting(con, key, "1")
-
-                            lead_id = apply(api, row, manager, plan, allow_create, guard_create)
-                            with connect_db() as con:
-                                con.execute("UPDATE work_items SET crm_synced=?,crm_lead_id=? WHERE phone=?",
-                                            (fingerprint(row, portal, manager), lead_id, row["phone"]))
-                            results.append((True, f"{row['name']}: лід #{lead_id}"))
-                        except SyncError as exc:
-                            results.append((False, f"{row['name']}: {exc}"))
-                        except Exception:
-                            results.append((False, f"{row['name']}: непідтверджений результат; перевірте CRM"))
-                    return results
-
-                def finished(results):
-                    self.on_change()
-                    self.refresh_crm()
-                    done = sum(ok for ok, _ in results)
-                    dialog = ctk.CTkToplevel(self)
-                    dialog.title("Результат SYNC")
-                    dialog.geometry("680x420")
-                    dialog.transient(self)
-                    ctk.CTkLabel(dialog, text=f"Підтверджено: {done} · помилки: {len(results)-done}").pack(pady=10)
-                    log = ctk.CTkTextbox(dialog, wrap="word")
-                    log.pack(fill="both", expand=True, padx=14, pady=8)
-                    log.insert("end", "\n".join(("✓ " if ok else "! ") + line for ok, line in results))
-                    log.configure(state="disabled")
-                    ctk.CTkButton(dialog, text="Закрити", command=dialog.destroy).pack(pady=10)
-                    dialog.grab_set()
-
-                self._background("Синхронізація CRM", commit, finished)
+                send(selected)
 
             buttons = ctk.CTkFrame(window, fg_color="transparent")
             buttons.pack(fill="x", padx=16, pady=(0, 12))
