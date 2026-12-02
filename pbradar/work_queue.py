@@ -71,11 +71,13 @@ class WorkQueueWindow(ctk.CTkToplevel):
         content = ctk.CTkFrame(self, fg_color="transparent")
         content.pack(fill="both", expand=True, padx=20, pady=(0, 17))
         left = ctk.CTkFrame(content, fg_color=PANEL)
-        right = ctk.CTkFrame(content, fg_color=PANEL)
+        # Reserve the editor before the wide Treeview claims the remaining space.
+        editor = ctk.CTkFrame(content, fg_color=PANEL, width=365)
+        editor.pack(side="right", fill="y", expand=False, padx=(9, 0))
+        editor.pack_propagate(False)
+        right = ctk.CTkScrollableFrame(editor, fg_color=PANEL)
+        right.pack(fill="both", expand=True)
         left.pack(side="left", fill="both", expand=True, padx=(0, 9))
-        right.pack(side="left", fill="both", expand=False, padx=(9, 0))
-        right.configure(width=365)
-        right.pack_propagate(False)
 
         self.crm_summary = tk.StringVar(value="CRM: не перевірено")
         ctk.CTkLabel(left, textvariable=self.crm_summary, text_color=MUTED,
@@ -171,8 +173,8 @@ class WorkQueueWindow(ctk.CTkToplevel):
                      text_color=MUTED, font=(FONT, 11)).pack(anchor="w", padx=16)
         self.result = ctk.CTkTextbox(right, wrap="word", fg_color="#0d1727",
                                      border_width=1, border_color="#29445f",
-                                     font=(FONT, 11))
-        self.result.pack(fill="both", expand=True, padx=16, pady=(5, 12))
+                                     font=(FONT, 11), height=115)
+        self.result.pack(fill="x", padx=16, pady=(5, 12))
         self.result.bind("<KeyRelease>", lambda _: self.mark_dirty(with_date=True))
         self.plan_var = tk.BooleanVar(value=False)
         self.next_var = tk.StringVar(value="")
@@ -189,6 +191,8 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self.save_button = ctk.CTkButton(right, text="Зберегти результат", fg_color=ACCENT,
                                          command=self.save)
         self.save_button.pack(fill="x", padx=16, pady=(0, 8))
+        ctk.CTkButton(right, text="SYNC · тільки цей контакт", fg_color=PANEL_RAISED,
+                      command=self.sync_one).pack(fill="x", padx=16, pady=(0, 8))
         ctk.CTkButton(right, text="Відкрити сайт / джерело",
                       fg_color=PANEL_RAISED, command=self.open_link
                       ).pack(fill="x", padx=16, pady=(0, 8))
@@ -804,13 +808,19 @@ class WorkQueueWindow(ctk.CTkToplevel):
 
         self._background("Перевірка підключення", check, choose)
 
-    def sync(self):
+    def sync_one(self):
+        phone = self.active_phone
+        if phone:
+            self.sync(only_phone=phone)
+
+    def sync(self, only_phone=None):
         if self._sync_busy or not self._allow_leave():
             return
         with connect_db() as con:
             encrypted = read_setting(con, "bitrix_webhook_dpapi")
             raw = read_setting(con, "bitrix_account")
-            rows = [r for r in read_contacts(con) if r.get("crm_ready")]
+            rows = [r for r in read_contacts(con)
+                    if r.get("crm_ready") and (only_phone is None or r["phone"] == only_phone)]
         if not encrypted or not raw:
             messagebox.showinfo("Bitrix24", "Спочатку натисніть ⚙ CRM і підключіть свій акаунт.", parent=self)
             return
@@ -828,7 +838,8 @@ class WorkQueueWindow(ctk.CTkToplevel):
             return
         # Safe default: only update leads already created by the telephone system.
         answer = messagebox.askyesnocancel(
-            "SYNC · режим", f"Збережено результатів для перевірки: {len(pending)}.\n"
+            "SYNC · режим", f"{'Один вибраний контакт' if only_phone else 'Пакетна синхронізація'}\n"
+            f"Збережено результатів для перевірки: {len(pending)}.\n"
             "Створювати лід, якщо номера немає у CRM?\n"
             "Так — дозволити створення. Ні — лише існуючі ліди (рекомендовано).\n"
             "Усі зміни ще потрібно буде підтвердити.", default="no", parent=self)
