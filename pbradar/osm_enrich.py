@@ -11,8 +11,9 @@ def name_key(name):
 
 def known_websites(con):
     result = defaultdict(set)
-    rows = con.execute("""SELECT p.name,p.website,p.region,p.edrpou
-                          FROM companies p WHERE p.website != ''""")
+    rows = con.execute("""SELECT p.name,p.website,COALESCE(cr.region,p.region),p.edrpou
+                          FROM companies p LEFT JOIN company_regions cr ON cr.company_id=p.id
+                          WHERE p.website != ''""")
     for name, website, region, edrpou in rows:
         key = name_key(name)
         url = normalize_url(website)

@@ -19,7 +19,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install -r requirements.txt pytest
-      - run: python -m compileall -q pbradar tests
+      - run: python -m compileall -q pbradar tests scripts
       - run: python -m pytest -q
 
   windows-build:
@@ -59,6 +59,8 @@ jobs:
           $version = python -c "from pbradar import __version__; print(__version__)"
           & $iscc "/DMyAppVersion=$version" "installer/pb-radar.iss"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item dist/LeadHunt-Setup.exe dist/PB-Radar-Setup.exe
+          Copy-Item dist/PB-Radar-Launcher.exe dist/LeadHunt-Launcher.exe
       - uses: actions/upload-artifact@v4
         with:
           name: PB-Radar-Windows
@@ -66,6 +68,8 @@ jobs:
             dist/PB-Radar-App.zip
             dist/PB-Radar-Launcher.exe
             dist/PB-Radar-Setup.exe
+            dist/LeadHunt-Setup.exe
+            dist/LeadHunt-Launcher.exe
       - name: Publish version for launcher
         if: github.ref == 'refs/heads/main'
         env:
@@ -78,5 +82,5 @@ jobs:
             Write-Host "Release $version already exists. Bump pbradar.__version__ for a new release."
             exit 0
           }
-          gh release create "$version" dist/PB-Radar-App.zip dist/PB-Radar-Launcher.exe dist/PB-Radar-Setup.exe --target "$env:GITHUB_SHA" --title "PB Radar $version" --generate-notes
+          gh release create "$version" dist/PB-Radar-App.zip dist/PB-Radar-Launcher.exe dist/PB-Radar-Setup.exe dist/LeadHunt-Setup.exe dist/LeadHunt-Launcher.exe --target "$env:GITHUB_SHA" --title "LeadHunt $version" --generate-notes
 

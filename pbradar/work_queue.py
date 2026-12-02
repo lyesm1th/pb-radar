@@ -1,4 +1,4 @@
-"""Dedicated workspace for contacts selected with the checkmark in PB Radar."""
+"""Dedicated workspace for contacts selected with the checkmark in LeadHunt."""
 from __future__ import annotations
 
 import calendar
@@ -34,7 +34,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
 
     def __init__(self, master, *, on_change):
         super().__init__(master)
-        self.title("Polski Bramy · Контакти в роботі")
+        self.title("LeadHunt · Контакти в роботі")
         self.geometry("1300x820")
         self.minsize(970, 610)
         self.configure(fg_color=BG)
@@ -908,7 +908,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
                 labels[f"{uid} · {person.get('NAME', '')} {person.get('LAST_NAME', '')}".strip()] = uid
             initial = next(k for k, v in labels.items() if v == str(profile["ID"]))
             window = ctk.CTkToplevel(self)
-            window.title("Хто працює з PB-Radar?")
+            window.title("Хто працює з LeadHunt?")
             window.geometry("530x255")
             window.transient(self)
             ctk.CTkLabel(window, text=f"Портал: {portal}").pack(pady=(14, 5))

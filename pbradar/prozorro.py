@@ -28,7 +28,7 @@ SUPPLIER_CATEGORIES = {"Архітектори", "Архітектурні бю�
                        "Будівельні компанії", "Монтажні організації",
                        "Будівництво складів", "Протипожежні системи",
                        "Ландшафтні дизайнери", "Дизайнери інтер'єру"}
-USER_AGENT = "PB-Radar/0.4 (public procurement business contacts)"
+USER_AGENT = "LeadHunt/0.7 (public procurement business contacts)"
 
 
 def _phone_numbers(value: str) -> list[str]:

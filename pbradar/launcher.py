@@ -1,4 +1,4 @@
-"""Versioned, hash-verified GitHub Releases launcher for PB Radar.
+"""Versioned, hash-verified GitHub Releases launcher for LeadHunt.
 
 The launcher is intentionally independent of the application: app releases
 never replace the running launcher or the user's SQLite database.
@@ -75,7 +75,7 @@ def stored_versions() -> list[str]:
 
 def fetch_latest() -> dict:
     response = requests.get(API_URL, timeout=(8, 18), headers={
-        "Accept": "application/vnd.github+json", "User-Agent": "PB-Radar-Launcher/1.0"})
+        "Accept": "application/vnd.github+json", "User-Agent": "LeadHunt-Launcher/1.0"})
     response.raise_for_status()
     release = response.json()
     version = safe_version(release["tag_name"])
@@ -89,7 +89,7 @@ def fetch_latest() -> dict:
         if urlparse(url).scheme != "https" or urlparse(url).hostname != "github.com":
             raise ValueError("Неправильне джерело оновлення")
         return {"version": version, "url": url, "sha256": digest[7:].lower()}
-    raise ValueError("У останньому релізі відсутній PB-Radar-App.zip")
+    raise ValueError("У останньому релізі відсутній пакет LeadHunt")
 
 
 def install_release(info: dict, progress=None) -> Path:
@@ -109,7 +109,7 @@ def install_release(info: dict, progress=None) -> Path:
         digest = hashlib.sha256()
         total = 0
         with requests.get(info["url"], stream=True, timeout=(10, 90),
-                          headers={"User-Agent": "PB-Radar-Launcher/1.0"}) as response:
+                          headers={"User-Agent": "LeadHunt-Launcher/1.0"}) as response:
             response.raise_for_status()
             with archive.open("wb") as target:
                 for block in response.iter_content(chunk_size=512 * 1024):
@@ -159,7 +159,7 @@ def activate_version(version: str):
 class Launcher(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("PB Radar · Launcher")
+        self.title("LeadHunt · Launcher")
         self.geometry("540x405")
         self.resizable(False, False)
         self.configure(bg="#0b1220")
@@ -169,7 +169,7 @@ class Launcher(tk.Tk):
         self.busy = False
         ensure_data_directories()
 
-        tk.Label(self, text="PB  /  RADAR", fg="#ffffff", bg="#0b1220",
+        tk.Label(self, text="LeadHunt", fg="#ffffff", bg="#0b1220",
                  font=("Segoe UI Semibold", 29)).pack(pady=(36, 5))
         tk.Label(self, text="ЗНАХОДЬ КОНТАКТИ. ВІДКРИВАЙ МОЖЛИВОСТІ.",
                  fg="#9db4d2", bg="#0b1220", font=("Segoe UI", 10)).pack()

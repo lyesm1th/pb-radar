@@ -1,6 +1,6 @@
 """Download a public, hash-checked OSM-only index, independently of app releases."""
 from __future__ import annotations
-import datetime as dt
+from contextlib import closing
 import hashlib
 import json
 import re
@@ -21,7 +21,7 @@ def shared_metadata(path=SHARED_INDEX):
     try:
         if not path.is_file():
             return {}
-        with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True) as con:
+        with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as con:
             meta = dict(con.execute("SELECT key,value FROM meta"))
         return meta if meta.get("version") == INDEX_VERSION and meta.get("shared_asset") else {}
     except (OSError, sqlite3.Error):
@@ -61,7 +61,7 @@ def refresh_shared(path=SHARED_INDEX, progress=None, cancel=None):
                         progress(f"Готовий індекс OSM: {received/1024/1024:.1f} / {size/1024/1024:.1f} МБ")
         if received != size or h.hexdigest() != digest:
             raise ValueError("Контрольна сума індексу OSM не збігається")
-        with sqlite3.connect(stage) as con:
+        with closing(sqlite3.connect(stage.resolve().as_uri() + "?mode=ro", uri=True)) as con:
             if con.execute("PRAGMA quick_check").fetchone()[0] != "ok":
                 raise ValueError("Пошкоджений індекс OSM")
             meta = dict(con.execute("SELECT key,value FROM meta"))

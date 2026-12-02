@@ -68,7 +68,7 @@ class App(ctk.CTk):
     def __init__(self):
         ctk.set_appearance_mode("dark")
         super().__init__()
-        self.title(f"Polski Bramy · Радар контактів {__version__}")
+        self.title(f"LeadHunt · Радар контактів {__version__}")
         self.geometry("1340x880")
         self.minsize(1050, 735)
         self.configure(fg_color=BG)
@@ -130,9 +130,9 @@ class App(ctk.CTk):
                      fg_color="transparent").pack(side="left")
         heading = ctk.CTkFrame(top, fg_color="transparent")
         heading.pack(side="left", padx=17)
-        ctk.CTkLabel(heading, text="Пошук публічних робочих контактів",
+        ctk.CTkLabel(heading, text="LeadHunt · Пошук робочих контактів",
                      text_color=TEXT, font=(FONT, 15, "bold")).pack(anchor="w")
-        ctk.CTkLabel(heading, text="Каталоги + ЛУН + OSM + Prozorro  ·  Без CRM", text_color=MUTED,
+        ctk.CTkLabel(heading, text="Каталоги + ЛУН + OSM + Prozorro  ·  Bitrix24", text_color=MUTED,
                      font=(FONT, 11)).pack(anchor="w", pady=(4, 0))
         self.reset_layout_btn = ctk.CTkButton(
             top, text="↺", width=35, height=34, corner_radius=10,
@@ -404,7 +404,7 @@ class App(ctk.CTk):
         row = self.rows[selected[0]]
         if row.get("is_group"):
             return
-        messagebox.showinfo("PB Radar · звірка",
+        messagebox.showinfo("LeadHunt · звірка",
             f"Компанія: {row.get('name', '')}\n"
             f"Телефон: {row.get('phone', '')}\n"
             f"Звірка: {row.get('verification', 'Не перевірено')}\n"
@@ -647,7 +647,7 @@ class App(ctk.CTk):
                     self.progress.set(0)
                     self.status_text.set(value)
                     self.refresh_osm_state()
-                    messagebox.showerror("PB Radar", value)
+                    messagebox.showerror("LeadHunt", value)
         except queue.Empty:
             pass
         self.after(150, self.poll)
@@ -1096,7 +1096,7 @@ class App(ctk.CTk):
     def export(self):
         path = filedialog.asksaveasfilename(title="Експорт контактів", defaultextension=".csv",
                                             filetypes=[("Excel-сумісний CSV", "*.csv")],
-                                            initialfile="PB-Radar-contacts-" + dt.date.today().isoformat() + ".csv")
+                                            initialfile="LeadHunt-contacts-" + dt.date.today().isoformat() + ".csv")
         if path:
             with connect_db() as con:
                 rows = read_contacts(con, ("Не опрацьований",) if self.only_new.get() else (),

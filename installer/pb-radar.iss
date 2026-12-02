@@ -8,14 +8,14 @@
 
 [Setup]
 AppId={{A4D2F092-747B-4C21-AC1A-573A46FCD7B0}
-AppName=PB Radar
+AppName=LeadHunt
 AppVersion={#MyAppVersion}
-AppVerName=PB Radar {#MyAppVersion}
+AppVerName=LeadHunt {#MyAppVersion}
 AppPublisher=Polski Bramy
 AppPublisherURL=https://github.com/lyesm1th/pb-radar
 AppSupportURL=https://github.com/lyesm1th/pb-radar/issues
 DefaultDirName={userpf}\PB Radar
-DefaultGroupName=PB Radar
+DefaultGroupName=LeadHunt
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 MinVersion=10.0
@@ -23,7 +23,7 @@ WizardStyle=modern
 Compression=lzma2
 SolidCompression=yes
 OutputDir=..\dist
-OutputBaseFilename=PB-Radar-Setup
+OutputBaseFilename=LeadHunt-Setup
 SetupIconFile=..\dist\PB-Radar.ico
 UninstallDisplayIcon={app}\PB-Radar-Launcher.exe
 CloseApplications=yes
@@ -43,9 +43,13 @@ Name: "{localappdata}\PB-Radar\versions"; Flags: uninsneveruninstall
 [Files]
 Source: "..\dist\PB-Radar-Launcher.exe"; DestDir: "{app}"; Flags: ignoreversion
 
+[InstallDelete]
+Type: files; Name: "{autoprograms}\PB Radar.lnk"
+Type: files; Name: "{userdesktop}\PB Radar.lnk"
+
 [Icons]
-Name: "{autoprograms}\PB Radar"; Filename: "{app}\PB-Radar-Launcher.exe"; WorkingDir: "{app}"
-Name: "{userdesktop}\PB Radar"; Filename: "{app}\PB-Radar-Launcher.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{autoprograms}\LeadHunt"; Filename: "{app}\PB-Radar-Launcher.exe"; WorkingDir: "{app}"
+Name: "{userdesktop}\LeadHunt"; Filename: "{app}\PB-Radar-Launcher.exe"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\PB-Radar-Launcher.exe"; Description: "Запустити PB Radar"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\PB-Radar-Launcher.exe"; Description: "Запустити LeadHunt"; Flags: nowait postinstall skipifsilent

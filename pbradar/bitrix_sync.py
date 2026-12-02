@@ -14,7 +14,8 @@ from urllib.parse import urlsplit
 import requests
 
 INVALID = {"Номер недійсний", "Не контактувати", "Не працюють", "Невалідний лід"}
-TODO_TITLE = "[PB-Radar] Повторний контакт"
+TODO_TITLE = "[LeadHunt] Повторний контакт"
+LEGACY_TODO_TITLE = "[PB-Radar] Повторний контакт"
 
 
 class SyncError(Exception):
@@ -318,19 +319,24 @@ def apply(api, row, manager, approved, allow_create=False, before_create=None):
                             select=["ID", "COMMENT"])
         if not any(comment_matches(c.get("COMMENT", ""), note) for c in comments):
             positive_id(api.call("crm.timeline.comment.add", fields={"ENTITY_ID": lead_id, "ENTITY_TYPE": "lead", "COMMENT": note}))
-    activities = list(api.rows("crm.activity.list",
-                               filter={"OWNER_TYPE_ID": 1, "OWNER_ID": lead_id,
-                                       "COMPLETED": "N", "SUBJECT": TODO_TITLE},
-                               select=["ID", "SUBJECT", "RESPONSIBLE_ID", "DEADLINE", "COMPLETED"]))
-    activities = [a for a in activities if a.get("SUBJECT") == TODO_TITLE and a.get("COMPLETED") == "N"]
+    # Keep recognizing active reminders from older installations; update in place.
+    activities_by_id = {}
+    for subject in (TODO_TITLE, LEGACY_TODO_TITLE):
+        for activity in api.rows("crm.activity.list",
+                                 filter={"OWNER_TYPE_ID": 1, "OWNER_ID": lead_id,
+                                         "COMPLETED": "N", "SUBJECT": subject},
+                                 select=["ID", "SUBJECT", "RESPONSIBLE_ID", "DEADLINE", "COMPLETED"]):
+            if activity.get("SUBJECT") == subject and activity.get("COMPLETED") == "N":
+                activities_by_id[str(activity["ID"])] = activity
+    activities = list(activities_by_id.values())
     if len(activities) > 1:
-        raise SyncError(f"Лід #{lead_id}: кілька нагадувань PB-Radar; перевірте вручну.")
+        raise SyncError(f"Лід #{lead_id}: кілька нагадувань LeadHunt; перевірте вручну.")
     followup = row.get("next_contact_date")
     if followup:
         # Date-only UI; use the workstation's local timezone and end of workday.
         deadline = dt.datetime.combine(dt.date.fromisoformat(followup), dt.time(18)).astimezone().isoformat()
         params = dict(ownerTypeId=1, ownerId=lead_id, deadline=deadline, title=TODO_TITLE,
-                      responsibleId=int(manager), description="Повторний контакт із PB-Radar", pingOffsets=[0])
+                      responsibleId=int(manager), description="Повторний контакт із LeadHunt", pingOffsets=[0])
         if activities:
             result = api.call("crm.activity.todo.update", id=int(activities[0]["ID"]), **params)
         else:

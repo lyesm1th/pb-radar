@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pbradar.bitrix_sync import SyncError, TODO_TITLE, apply, fingerprint, lookup_phone, normalize_webhook, proposal, target_manager
+from pbradar.bitrix_sync import SyncError, TODO_TITLE, LEGACY_TODO_TITLE, apply, fingerprint, lookup_phone, normalize_webhook, proposal, target_manager
 from pbradar.core import connect_db, read_work_contacts, save_contact, save_work_result, set_work_selected
 
 
@@ -85,6 +85,18 @@ class BitrixTests(unittest.TestCase):
         self.assertEqual(methods.count("crm.timeline.comment.add"), 1)
         self.assertEqual(methods.count("crm.activity.todo.add"), 1)
         self.assertEqual(methods.count("crm.activity.todo.update"), 1)
+
+    def test_legacy_reminder_is_updated_in_place_with_new_brand(self):
+        api = FakeAPI()
+        api.activities = [{"ID": 19, "SUBJECT": LEGACY_TODO_TITLE, "COMPLETED": "N"}]
+        row = sample()
+        apply(api, row, "7", proposal(api, row, "7"))
+        methods = [m for m, _ in api.writes]
+        self.assertNotIn("crm.activity.todo.add", methods)
+        update = next(params for m, params in api.writes if m == "crm.activity.todo.update")
+        self.assertEqual(update["id"], 19)
+        self.assertEqual(update["title"], "[LeadHunt] Повторний контакт")
+        self.assertEqual(update["description"], "Повторний контакт із LeadHunt")
 
     def test_only_manager_text_and_blank_notes(self):
         api = FakeAPI()

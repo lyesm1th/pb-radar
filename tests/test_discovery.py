@@ -2,7 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pbradar.discovery import RegionIndex, find_osm_leads
+from pbradar.discovery import RegionIndex, find_osm_leads, read_site_numbers
+from bs4 import BeautifulSoup
 
 OSM_FIXTURE = '''<?xml version="1.0" encoding="UTF-8"?>
 <osm version="0.6" generator="test">
@@ -27,6 +28,20 @@ OSM_FIXTURE = '''<?xml version="1.0" encoding="UTF-8"?>
 
 
 class DiscoveryTests(unittest.TestCase):
+    def test_structured_organization_phone_and_contact_page(self):
+        class Reader:
+            def get(self, url):
+                if url.endswith("/contacts"):
+                    return url, BeautifulSoup('<a href="tel:+380501234567">Sales</a>', "html.parser")
+                return url, BeautifulSoup('''<script type="application/ld+json">
+                  {"@graph":[{"@type":"Organization","telephone":"+380671234567",
+                              "contactPoint":{"telephone":"+380931234567"}},
+                             {"@type":"Person","telephone":"+380991234567"}]}
+                  </script><a href="/contacts">Sales contacts</a>''', "html.parser")
+        numbers, _ = read_site_numbers("https://example.org/", Reader())
+        self.assertEqual(set(numbers), {"+380671234567","+380931234567","+380501234567"})
+        self.assertTrue(numbers["+380501234567"].endswith("/contacts"))
+
     def test_osm_nodes_and_ways(self):
         geo = RegionIndex({"features": [{
             "properties": {"shapeName": "Lvivska Oblast"},

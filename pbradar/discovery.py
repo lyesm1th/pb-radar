@@ -18,7 +18,7 @@ from bs4 import BeautifulSoup
 
 from .core import BASE_DIR, REGIONS, classify, normalize_url, parse_ua_phones
 
-USER_AGENT = "PB-Radar/0.1 (business contact source verification; respectful crawler)"
+USER_AGENT = "LeadHunt/0.7 (business contact source verification; respectful crawler)"
 OSM_URL = "https://download.geofabrik.de/europe/ukraine-latest.osm.pbf"
 OSM_INDEX_URL = "https://download.geofabrik.de/europe/ukraine/index.html"
 OSM_DATED_URL = "https://download.geofabrik.de/europe/ukraine/ukraine-{}.osm.pbf"
