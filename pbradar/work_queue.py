@@ -880,54 +880,54 @@ class WorkQueueWindow(ctk.CTkToplevel):
             return plans
 
         def send(selected):
-        def commit():
-            api = Bitrix(url)
-            if api.portal != portal or str(api.profile()["ID"]) != config["profile"]:
-                raise SyncError("Змінилася авторизація. Запис скасовано.")
-            results = []
-            for row, plan in selected:
-                try:
-                    def guard_create():
-                        # Record the intent before calling add. A timeout must
-                        # never trigger an automatic second add on this PC.
-                        key = "bitrix_create_attempt:" + portal + ":" + row["phone"]
+            def commit():
+                api = Bitrix(url)
+                if api.portal != portal or str(api.profile()["ID"]) != config["profile"]:
+                    raise SyncError("Змінилася авторизація. Запис скасовано.")
+                results = []
+                for row, plan in selected:
+                    try:
+                        def guard_create():
+                            # Record the intent before calling add. A timeout must
+                            # never trigger an automatic second add on this PC.
+                            key = "bitrix_create_attempt:" + portal + ":" + row["phone"]
+                            with connect_db() as con:
+                                if read_setting(con, key):
+                                    raise SyncError("Попередня спроба створення; перевірте CRM.")
+                                write_setting(con, key, "1")
+
+                        lead_id = apply(api, row, manager, plan, allow_create, guard_create)
                         with connect_db() as con:
-                            if read_setting(con, key):
-                                raise SyncError("Попередня спроба створення; перевірте CRM.")
-                            write_setting(con, key, "1")
+                            con.execute("UPDATE work_items SET crm_synced=?,crm_lead_id=? WHERE phone=?",
+                                        (fingerprint(row, portal, manager), lead_id, row["phone"]))
+                        results.append((True, f"{row['name']}: лід #{lead_id}"))
+                    except SyncError as exc:
+                        results.append((False, f"{row['name']}: {exc}"))
+                    except Exception:
+                        results.append((False, f"{row['name']}: непідтверджений результат; перевірте CRM"))
+                return results
 
-                    lead_id = apply(api, row, manager, plan, allow_create, guard_create)
-                    with connect_db() as con:
-                        con.execute("UPDATE work_items SET crm_synced=?,crm_lead_id=? WHERE phone=?",
-                                    (fingerprint(row, portal, manager), lead_id, row["phone"]))
-                    results.append((True, f"{row['name']}: лід #{lead_id}"))
-                except SyncError as exc:
-                    results.append((False, f"{row['name']}: {exc}"))
-                except Exception:
-                    results.append((False, f"{row['name']}: непідтверджений результат; перевірте CRM"))
-            return results
+            def finished(results):
+                self.on_change()
+                self.refresh_crm()
+                done = sum(ok for ok, _ in results)
+                if only_phone:
+                    self.sync_status.set(("✓ " if done else "Помилка: ") + results[0][1])
+                    if done:
+                        return
+                dialog = ctk.CTkToplevel(self)
+                dialog.title("Результат SYNC")
+                dialog.geometry("680x420")
+                dialog.transient(self)
+                ctk.CTkLabel(dialog, text=f"Підтверджено: {done} · помилки: {len(results)-done}").pack(pady=10)
+                log = ctk.CTkTextbox(dialog, wrap="word")
+                log.pack(fill="both", expand=True, padx=14, pady=8)
+                log.insert("end", "\n".join(("✓ " if ok else "! ") + line for ok, line in results))
+                log.configure(state="disabled")
+                ctk.CTkButton(dialog, text="Закрити", command=dialog.destroy).pack(pady=10)
+                dialog.grab_set()
 
-        def finished(results):
-            self.on_change()
-            self.refresh_crm()
-            done = sum(ok for ok, _ in results)
-            if only_phone:
-                self.sync_status.set(("✓ " if done else "Помилка: ") + results[0][1])
-                if done:
-                    return
-            dialog = ctk.CTkToplevel(self)
-            dialog.title("Результат SYNC")
-            dialog.geometry("680x420")
-            dialog.transient(self)
-            ctk.CTkLabel(dialog, text=f"Підтверджено: {done} · помилки: {len(results)-done}").pack(pady=10)
-            log = ctk.CTkTextbox(dialog, wrap="word")
-            log.pack(fill="both", expand=True, padx=14, pady=8)
-            log.insert("end", "\n".join(("✓ " if ok else "! ") + line for ok, line in results))
-            log.configure(state="disabled")
-            ctk.CTkButton(dialog, text="Закрити", command=dialog.destroy).pack(pady=10)
-            dialog.grab_set()
-
-        self._background("Синхронізація CRM", commit, finished)
+            self._background("Синхронізація CRM", commit, finished)
 
         def review(plans):
             if only_phone and len(plans) == 1:
