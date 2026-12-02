@@ -369,6 +369,19 @@ def prepare_baseline(path: Path = DB_PATH) -> int:
         return con.execute("SELECT COUNT(*) FROM baseline_phones").fetchone()[0]
 
 
+def region_coverage(con: sqlite3.Connection) -> dict[str, int]:
+    """Count distinct phones with evidence for each region, not just visible rows."""
+    counts = dict.fromkeys(REGIONS, 0)
+    for region, count in con.execute("""
+        SELECT cr.region,COUNT(DISTINCT c.phone) FROM company_regions cr
+        JOIN contacts c ON c.company_id=cr.company_id
+        WHERE LOWER(c.source_url) NOT LIKE '%prozorro.gov.ua%'
+        GROUP BY cr.region
+    """):
+        counts[region] = count
+    return counts
+
+
 def read_setting(con: sqlite3.Connection, key: str, default: str = "") -> str:
     row = con.execute("SELECT value FROM app_settings WHERE key=?", (key,)).fetchone()
     return row["value"] if row else default
@@ -413,7 +426,7 @@ def save_contact(con: sqlite3.Connection, name: str, category: str, region: str,
                  phone: str, website: str = "", source_url: str = "",
                  activity: str = "Невідомо", role: str = "Не визначено",
                  social: str = "", ownership: str = "", edrpou: str = "",
-                 *, append_only: bool = False) -> bool:
+                 *, append_only: bool = False, expand_membership: bool = False) -> bool:
     """Upsert phone and preserve its review status across searches and companies.
 
     Returns True only if this *phone number* has never been seen before, even
@@ -424,7 +437,7 @@ def save_contact(con: sqlite3.Connection, name: str, category: str, region: str,
         raise ValueError("Очікується один коректний український телефон")
     phone = normalized[0]
     now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-    if append_only and con.execute("SELECT 1 FROM contacts WHERE phone=? LIMIT 1", (phone,)).fetchone():
+    if append_only and not expand_membership and con.execute("SELECT 1 FROM contacts WHERE phone=? LIMIT 1", (phone,)).fetchone():
         if source_url:
             con.execute("""INSERT INTO contact_sources(phone,source_url,first_seen,last_seen)
                            VALUES(?,?,?,?) ON CONFLICT(phone,source_url)
@@ -474,7 +487,7 @@ def save_contact(con: sqlite3.Connection, name: str, category: str, region: str,
                     (company_id,))
         con.execute("INSERT OR IGNORE INTO company_regions(company_id,region) VALUES(?,?)",
                     (company_id, region))
-    if inherited_ownership:
+    if inherited_ownership and not append_only:
         con.execute("UPDATE companies SET ownership=?, ownership_locked=1 WHERE id=?",
                     (inherited_ownership, company_id))
     prior = con.execute(
@@ -490,7 +503,8 @@ def save_contact(con: sqlite3.Connection, name: str, category: str, region: str,
             checked_at=excluded.checked_at,
             source_url=CASE WHEN excluded.source_url != '' THEN excluded.source_url ELSE contacts.source_url END,
             role=CASE WHEN contacts.role='Не визначено' THEN excluded.role ELSE contacts.role END
-    """, (company_id, phone, role, inherited_status, now, now, source_url))
+        WHERE ? = 0
+    """, (company_id, phone, role, inherited_status, now, now, source_url, int(append_only)))
     if source_url:
         con.execute("""INSERT INTO contact_sources(phone,source_url,first_seen,last_seen)
                        VALUES(?,?,?,?) ON CONFLICT(phone,source_url)

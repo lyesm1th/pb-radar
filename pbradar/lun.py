@@ -148,7 +148,8 @@ def scan_lun(regions: set[str], *, cancel: threading.Event | None = None,
              progress=None, refresh=None, reader: PoliteCatalogReader | None = None,
              db_path=None, max_profiles: int | None = None) -> dict[str, int]:
     """Process LUN's public company sitemap incrementally and resume from cursor."""
-    regions = set(regions or REGIONS)
+    # Display filters must not discard nationwide results while advancing a cursor.
+    regions = set(REGIONS)
     catalog = reader or PoliteCatalogReader()
     result = {"profiles": 0, "with_phone": 0, "listed": 0, "new": 0,
               "off_region": 0, "failed": 0, "total": 0, "remaining": 0}
@@ -165,7 +166,7 @@ def scan_lun(regions: set[str], *, cancel: threading.Event | None = None,
         raise RuntimeError("ЛУН не повернув профілі забудовників у карті сайту")
     result["total"] = len(urls)
     with connect_db(db_path) if db_path is not None else connect_db() as con:
-        row = con.execute("SELECT offset FROM source_cursors WHERE source='lun:company_uk'").fetchone()
+        row = con.execute("SELECT offset FROM source_cursors WHERE source='lun:company_uk:nationwide:v2'").fetchone()
         start = min(max(0, int(row["offset"])) if row and row["offset"].isdigit() else 0, len(urls) - 1)
         # For a Lviv-only run, discover the known local developer profiles first.
         # These can be collected immediately without waiting for the sitemap's
@@ -197,7 +198,7 @@ def scan_lun(regions: set[str], *, cancel: threading.Event | None = None,
             else:
                 result["failed"] += 1
             con.execute("""INSERT INTO source_cursors(source,offset,updated_at)
-                           VALUES('lun:company_uk',?,CURRENT_TIMESTAMP)
+                           VALUES('lun:company_uk:nationwide:v2',?,CURRENT_TIMESTAMP)
                            ON CONFLICT(source) DO UPDATE SET offset=excluded.offset,
                            updated_at=excluded.updated_at""", (str(index + 1 if index + 1 < len(urls) else 0),))
             con.commit()
@@ -228,5 +229,6 @@ def _store_developer(con, lead: LunDeveloper, selected: set[str], result: dict[s
             result["new"] += save_contact(
                 con, lead.name, "Забудовники", region, phone,
                 website=lead.website, social=lead.social, source_url=lead.source_url,
-                role="Телефон девелопера · ЛУН", activity="ЛУН · чинність номера не перевірено")
+                role="Телефон девелопера · ЛУН", activity="ЛУН · чинність номера не перевірено",
+                append_only=True, expand_membership=True)
             result["listed"] += 1

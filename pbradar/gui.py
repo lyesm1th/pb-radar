@@ -24,7 +24,7 @@ from .core import (BASE_DIR, CATEGORIES, REGIONS, CONTACT_STATUSES, OWNERSHIP_FI
                    OWNERSHIP_TYPES, company_key, connect_db, copyable_contact_value,
                    export_csv, filter_contacts, filter_ownership, prepare_baseline,
                    group_contacts_by_company, mark_site_checked, parse_ua_phones,
-                   read_column_widths, read_contacts,
+                   read_column_widths, read_contacts, region_coverage,
                    read_setting, save_contact, set_company_ownership, set_phone_status,
                    set_work_selected, site_needs_check, visible_link, write_setting)
 from .discovery import (RegionIndex, WebsiteReader, download_ukraine_osm,
@@ -35,6 +35,7 @@ from .osm_storage import OSM_FILE, cleanup_abandoned_download, inspect_osm
 from .shared_osm import SHARED_INDEX, refresh_shared, shared_metadata
 from .osm_enrich import known_websites, enrich_website
 from .new_sources import scan_new_sources
+from .national_import import import_nationwide_osm
 from .supplement import supplement, format_duration, stage_status
 from .sources import SOURCE_STYLES, group_source_label, source_label
 from .verification import verify_saved
@@ -112,8 +113,36 @@ class App(ctk.CTk):
         self.refresh()
         self.refresh_osm_state()
         self.after(150, self.poll)
-        if self.baseline_count:
-            self.after(1200, self.first_supplement)
+        self.after(1200, self.first_national_import)
+
+    def first_national_import(self):
+        if self.working:
+            self.after(3000, self.first_national_import)
+            return
+        with connect_db() as con:
+            if read_setting(con, "national_import_v078"):
+                return
+        self.start_national_import()
+
+    def start_national_import(self):
+        def work():
+            result = import_nationwide_osm(self.cancel,
+                        progress=lambda s: self.ui_event("message", s),
+                        refresh=lambda: self.ui_event("refresh", None),
+                        on_progress=lambda done, total: self.ui_event("index_progress", (done, total)))
+            with connect_db() as con:
+                write_setting(con, "national_import_v078", "done")
+            return result
+        self.run_task(work)
+
+    def show_region_coverage(self):
+        with connect_db() as con:
+            counts = region_coverage(con)
+        lines = [f"{r}: {counts.get(r, 0):,}" for r in REGIONS]
+        if counts.get("Не визначено"):
+            lines.append(f"Не визначено: {counts['Не визначено']:,}")
+        messagebox.showinfo("Покриття бази · унікальні номери",
+                            "\n".join(lines) + "\n\nОдин номер може належати кільком областям.", parent=self)
 
     def first_supplement(self):
         if self.working:
@@ -203,7 +232,7 @@ class App(ctk.CTk):
         self.start_btn = self.button(toolbar, "▶   Доповнити базу", self.start_supplement, ACCENT,
                                      width=147)
         self.stop_btn = self.button(toolbar, "■   Зупинити", self.stop_search, PANEL_RAISED)
-        self.osm_search_btn = self.button(toolbar, "OSM · пошук", self.start_search, PANEL_RAISED,
+        self.osm_search_btn = self.button(toolbar, "OSM · всі області", self.start_national_import, PANEL_RAISED,
                                           width=110)
         self.new_sources_btn = self.button(toolbar, "Повний збір", self.start_catalog_search,
                                        "#24528a", width=145)
@@ -310,6 +339,8 @@ class App(ctk.CTk):
                                       PANEL_RAISED, width=130, height=27, side="right")
         self.button(explanation_line, "Показати всю базу", self.show_all_contacts,
                     PANEL_RAISED, width=130, height=27, side="right")
+        self.button(explanation_line, "Області · кількість", self.show_region_coverage,
+                    PANEL_RAISED, width=138, height=27, side="right")
         self.button(explanation_line, "↻ Оновити список", self.update_list_filters,
                     "#24528a", width=135, height=27, side="right")
 
@@ -836,20 +867,12 @@ class App(ctk.CTk):
         self.run_task(work)
 
     def start_lun(self):
-        regions = {name for name, var in self.reg_vars.items() if var.get()}
-        categories = {name for name, var in self.cat_vars.items() if var.get()}
-        if not regions or "Забудовники" not in categories:
-            messagebox.showwarning("ЛУН", "Вибери «Забудовники» та хоча б одну область.")
-            return
-        self.update_list_filters()
-
+        regions = set(REGIONS)
         def work():
             result = scan_lun(regions, cancel=self.cancel,
                               progress=lambda s: self.ui_event("message", s),
                               refresh=lambda: self.ui_event("refresh", None))
-            verification_summary = self.verify_after_source()
-            return (verification_summary
-                    + f"ЛУН: перевірено {result['profiles']:,} профілів із {result['total']:,}, "
+            return (f"ЛУН: перевірено {result['profiles']:,} профілів із {result['total']:,}, "
                     f"профілів із телефонами {result['with_phone']:,}, "
                     f"нових унікальних номерів {result['new']:,}; "
                     f"залишилось {result['remaining']:,}. Результат збережено.")

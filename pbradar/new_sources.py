@@ -176,7 +176,8 @@ def scan_new_sources(categories, regions, *, cancel=None, progress=None, refresh
                 for phone, source in numbers.items():
                     added=save_contact(con,lead["name"],lead["category"],lead["region"],phone,
                                        website,source,role="Публічний номер компанії",
-                                       activity="Каталог · чинність номера не перевірено", append_only=append_only)
+                                       activity="Каталог · чинність номера не перевірено", append_only=append_only,
+                                       expand_membership=append_only)
                     result["new" if added else "duplicates"]+=1
                     if source != lead["source_url"]:
                         # Preserve the directory association as additional evidence.
