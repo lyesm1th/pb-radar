@@ -4,6 +4,9 @@ from __future__ import annotations
 import calendar
 import datetime as dt
 import json
+import os
+import re
+import sys
 import queue
 import threading
 import time
@@ -20,6 +23,7 @@ from .bitrix_sync import (Bitrix, SyncError, apply, explicit_fields, fingerprint
                           lookup_phone, proposal, seal, target_manager, unseal,
                           choose_lead, editable_leads, draft_fields, lead_stages)
 from .sources import SOURCE_STYLES, source_label
+from .branding import apply_window_icon
 
 BG = "#090f1c"
 PANEL = "#121d30"
@@ -35,6 +39,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
 
     def __init__(self, master, *, on_change):
         super().__init__(master)
+        apply_window_icon(self)
         self.title("LeadHunt · Контакти в роботі")
         self.geometry("1300x820")
         self.minsize(970, 610)
@@ -153,6 +158,11 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self.table.pack(fill="both", expand=True)
         self.table.bind("<<TreeviewSelect>>", self.choose_row)
         self.table.bind("<Button-1>", self.toggle_completed_row)
+        self.table.bind("<Double-1>", self.copy_phone_cell)
+        self.table.bind("<Control-c>", self.copy_selected_phone)
+        self.table.bind("<Control-C>", self.copy_selected_phone)
+        self.table.bind("<Button-3>", self.phone_menu)
+        self._phone_menu = tk.Menu(self, tearoff=False)
         for state, color, bg in (("new", "#8be6b0", "#16352d"),
                                  ("existing", "#ff9c9c", "#3b2029"),
                                  ("unknown", "#aebbd0", PANEL)):
@@ -175,9 +185,15 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self.crm_open = ctk.CTkButton(right, text="Відкрити картку CRM", width=160,
                                       fg_color=PANEL_RAISED, command=self.open_crm, state="disabled")
         self.crm_open.pack(fill="x", padx=16, pady=(0, 6))
-        self.copy_button = ctk.CTkButton(right, text="Копіювати номер",
-                                         fg_color=PANEL_RAISED, command=self.copy_phone)
-        self.copy_button.pack(fill="x", padx=16, pady=(0, 8))
+        phone_actions = ctk.CTkFrame(footer, fg_color="transparent")
+        phone_actions.pack(side="top", fill="x", padx=16, pady=(6, 3))
+        self.copy_button = ctk.CTkButton(phone_actions, text="Копіювати номер",
+                                         fg_color=PANEL_RAISED, command=self.copy_phone, width=140)
+        self.copy_button.pack(side="left", fill="x", expand=True, padx=(0, 4))
+        self.dial_button = ctk.CTkButton(phone_actions, text="Зателефонувати",
+                                         fg_color="#24528a", command=self.dial_phone, width=140)
+        self.dial_button.pack(side="left", fill="x", expand=True, padx=(4, 0))
+        self.phone_label.bind("<Button-1>", lambda _: self.copy_phone())
         ctk.CTkLabel(right, text="Лід CRM за номером", text_color=MUTED,
                      font=(FONT, 11)).pack(anchor="w", padx=16)
         self.lead_var = tk.StringVar(value="Не перевірено")
@@ -321,6 +337,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         except ValueError:
             initial = today
         popup = ctk.CTkToplevel(self)
+        apply_window_icon(popup)
         self.date_picker = popup
         popup.title("Дата наступного контакту" if followup else "Дата контакту")
         popup.geometry("320x345")
@@ -524,6 +541,8 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self.sync_status.set("Синхронізовано раніше" if row and row.get("crm_synced") else "")
         self.selected_name.set(row["name"] if row else "Оберіть контакт зліва")
         self.selected_phone.set(row["phone"] if row else "")
+        self.copy_button.configure(state="normal" if row else "disabled")
+        self.dial_button.configure(state="normal" if row else "disabled")
         self._lead_snapshot = {}
         self._snapshot_stage = ""
         self._crm_edited = False
@@ -661,6 +680,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
             return
         self._sync_busy = True
         window = ctk.CTkToplevel(self)
+        apply_window_icon(window)
         window.title(title)
         window.geometry("410x120")
         window.transient(self)
@@ -740,6 +760,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
             open_item(matches[0])
             return
         window = ctk.CTkToplevel(self)
+        apply_window_icon(window)
         window.title("Знайдені картки Bitrix24")
         window.geometry("620x390")
         window.transient(self)
@@ -925,6 +946,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         if self._sync_busy:
             return
         dialog = ctk.CTkToplevel(self)
+        apply_window_icon(dialog)
         dialog.title("Підключення Bitrix24")
         dialog.geometry("650x280")
         dialog.resizable(False, False)
@@ -1021,6 +1043,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
                 labels[f"{uid} · {person.get('NAME', '')} {person.get('LAST_NAME', '')}".strip()] = uid
             initial = next(k for k, v in labels.items() if v == str(profile["ID"]))
             window = ctk.CTkToplevel(self)
+            apply_window_icon(window)
             window.title("Хто працює з LeadHunt?")
             window.geometry("530x255")
             window.transient(self)
@@ -1172,6 +1195,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
                     if done:
                         return
                 dialog = ctk.CTkToplevel(self)
+                apply_window_icon(dialog)
                 dialog.title("Результат SYNC")
                 dialog.geometry("680x420")
                 dialog.transient(self)
@@ -1198,6 +1222,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
                     messagebox.showinfo("SYNC", plan["reason"], parent=self)
                     return
             window = ctk.CTkToplevel(self)
+            apply_window_icon(window)
             window.title("SYNC · Перевірка перед записом")
             window.geometry("820x520")
             window.minsize(540, 360)
@@ -1268,11 +1293,57 @@ class WorkQueueWindow(ctk.CTkToplevel):
 
         self._background("Перевірка лідів у CRM", preview, review)
 
-    def copy_phone(self):
-        if self.active_phone:
+    def copy_phone(self, phone=None):
+        phone = phone or self.active_phone
+        if phone and phone in self.rows:
             self.clipboard_clear()
-            self.clipboard_append(self.active_phone)
+            self.clipboard_append(phone)
             self.update_idletasks()
+            self.sync_status.set(f"Скопійовано: {phone}")
+
+    def copy_phone_cell(self, event):
+        if self.table.identify_region(event.x, event.y) == "cell" and self.table.identify_column(event.x) == "#3":
+            self.copy_phone(self.table.identify_row(event.y))
+            return "break"
+
+    def copy_selected_phone(self, _event=None):
+        selected = self.table.selection()
+        if selected:
+            self.copy_phone(selected[0])
+        return "break"
+
+    def phone_menu(self, event):
+        phone = self.table.identify_row(event.y)
+        if not phone or phone not in self.rows:
+            return
+        self._phone_menu.delete(0, "end")
+        self._phone_menu.add_command(label=f"Копіювати {phone}", command=lambda: self.copy_phone(phone))
+        self._phone_menu.add_command(label="Зателефонувати", command=lambda: self.dial_phone(phone))
+        try:
+            self._phone_menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            self._phone_menu.grab_release()
+        return "break"
+
+    def dial_phone(self, phone=None):
+        phone = phone or self.active_phone
+        if not phone or phone not in self.rows or not re.fullmatch(r"\+380\d{9}", phone):
+            return
+        if invalid(self.rows[phone]) or (phone == self.active_phone and self.invalid_var.get()):
+            messagebox.showinfo("Дзвінок", "Контакт позначено як невалідний або не контактувати.", parent=self)
+            return
+        if not messagebox.askyesno("Зателефонувати", f"Передати {phone} у застосунок телефонії Windows?\n"
+                                   "Використовується налаштований обробник tel:.", parent=self):
+            return
+        try:
+            if sys.platform != "win32":
+                raise OSError("Windows required")
+            os.startfile("tel:" + phone)
+            self.sync_status.set("Номер передано у телефонію Windows; дзвінок не підтверджено.")
+        except OSError:
+            self.copy_phone(phone)
+            messagebox.showinfo("Телефонія", "Не знайдено обробник tel: або він недоступний. Номер скопійовано. "
+                                "Налаштуйте застосунок телефонії за замовчуванням у Windows.", parent=self)
 
     def open_link(self):
         row = self.rows.get(self.active_phone or "")

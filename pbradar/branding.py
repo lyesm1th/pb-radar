@@ -31,3 +31,26 @@ def red_mark_icon(size: int = 256) -> Image.Image:
     square = Image.new("RGBA", (side, side))
     square.paste(mark, ((side - mark.width) // 2, (side - mark.height) // 2))
     return square.resize((size, size), Image.Resampling.LANCZOS)
+
+
+def apply_window_icon(window):
+    """Use the same native ICO for all CTk windows, not its default blue logo."""
+    import sys
+    from PIL import ImageTk
+    import tkinter as tk
+    ico = ICON_SOURCE.parent / "PB-Radar.ico"
+    if sys.platform.startswith("win") and ico.is_file():
+        try:
+            window.iconbitmap(str(ico))
+            return
+        except tk.TclError:
+            pass
+    window._leadhunt_icon = ImageTk.PhotoImage(red_mark_icon(64), master=window)
+    def restore():
+        try:
+            if window.winfo_exists():
+                window.iconphoto(False, window._leadhunt_icon)
+        except tk.TclError:
+            pass
+    restore()
+    window.after(300, restore)
