@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from urllib.parse import urljoin, urlsplit
-from .core import CATEGORIES, REGIONS, connect_db, parse_ua_phones, save_contact, site_needs_check, mark_site_checked
+from .core import normalize_url, CATEGORIES, REGIONS, connect_db, parse_ua_phones, save_contact, site_needs_check, mark_site_checked
 from .catalogs import PoliteCatalogReader, CITIES
 from .discovery import CAPITAL_CITIES, name_region, WebsiteReader, read_site_numbers
 from .osm_enrich import known_websites, enrich_website
@@ -138,6 +138,18 @@ def scan_new_sources(categories, regions, *, cancel=None, progress=None, refresh
                 result["candidates"]+=1
                 if not lead["phones"]:
                     lead=enrich_website(lead,known)
+                    if not lead["website"] and lead["source_url"].startswith("https://dom.ria.com/"):
+                        profile=catalog.get(lead["source_url"],cancel)
+                        if profile:
+                            urls=set()
+                            for link in profile[1].find_all("a",href=True):
+                                if link.get_text(" ",strip=True).casefold() not in {"сайт забудовника","офіційний сайт забудовника"}:
+                                    continue
+                                target=urlsplit(link["href"])
+                                if target.scheme in {"http","https"} and target.hostname and not target.hostname.endswith(("ria.com","riastatic.com")):
+                                    urls.add(normalize_url(link["href"]))
+                            if len(urls)==1:
+                                lead={**lead,"website":next(iter(urls))}
                 numbers={n:lead["source_url"] for n in lead["phones"]}
                 website=lead["website"]
                 if website and not numbers:
