@@ -295,7 +295,14 @@ def connect_db(path: Path = DB_PATH) -> sqlite3.Connection:
                         ("crm_invalid", "INTEGER NOT NULL DEFAULT 0"),
                         ("crm_ready", "INTEGER NOT NULL DEFAULT 0"),
                         ("crm_synced", "TEXT NOT NULL DEFAULT ''"),
-                        ("crm_lead_id", "INTEGER NOT NULL DEFAULT 0")):
+                        ("crm_lead_id", "INTEGER NOT NULL DEFAULT 0"),
+                        ("crm_title", "TEXT NOT NULL DEFAULT ''"),
+                        ("crm_company", "TEXT NOT NULL DEFAULT ''"),
+                        ("crm_first_name", "TEXT NOT NULL DEFAULT ''"),
+                        ("crm_last_name", "TEXT NOT NULL DEFAULT ''"),
+                        ("crm_post", "TEXT NOT NULL DEFAULT ''"),
+                        ("crm_target_manager", "TEXT NOT NULL DEFAULT ''"),
+                        ("crm_target_portal", "TEXT NOT NULL DEFAULT ''")):
         if column not in work_columns:
             con.execute(f"ALTER TABLE work_items ADD COLUMN {column} {ddl}")
     # One-time upgrade: the legacy checkbox was represented by any reviewed
@@ -474,7 +481,7 @@ def set_work_selected(con: sqlite3.Connection, phone: str, selected: bool,
 def save_work_result(con: sqlite3.Connection, phone: str, status: str,
                      result_note: str, last_contact_date: str = "", *,
                      next_contact_date: str | None = None,
-                     crm_invalid: bool | None = None) -> None:
+                     crm_invalid: bool | None = None, crm_details: dict | None = None) -> None:
     """Save the manager's report; a note never implies a completed phone call."""
     if status not in CONTACT_STATUSES:
         raise ValueError("Невідомий статус контакту")
@@ -492,6 +499,17 @@ def save_work_result(con: sqlite3.Connection, phone: str, status: str,
             dt.date.fromisoformat(next_contact_date)
         except ValueError as exc:
             raise ValueError("Некоректна дата наступного контакту") from exc
+    if crm_details is not None:
+        allowed = ("crm_title", "crm_company", "crm_first_name", "crm_last_name",
+                   "crm_post", "crm_target_manager", "crm_target_portal")
+        if set(crm_details) - set(allowed):
+            raise ValueError("Невідоме поле CRM")
+        crm_details = {k: str(crm_details.get(k) or "").strip() for k in allowed}
+        if any(len(v) > 250 for v in crm_details.values()):
+            raise ValueError("Поле CRM занадто довге")
+        manager = crm_details["crm_target_manager"]
+        if manager and (not manager.isdigit() or int(manager) <= 0 or not crm_details["crm_target_portal"]):
+            raise ValueError("Оберіть менеджера CRM")
     item = con.execute("SELECT in_work FROM work_items WHERE phone=?", (phone,)).fetchone()
     if not item or not item["in_work"]:
         raise ValueError("Контакт не перебуває в роботі")
@@ -505,6 +523,10 @@ def save_work_result(con: sqlite3.Connection, phone: str, status: str,
                        crm_invalid=COALESCE(?,crm_invalid),crm_ready=1
                        WHERE phone=?""",
                     (next_contact_date, None if crm_invalid is None else int(crm_invalid), phone))
+    if crm_details is not None:
+        con.execute("""UPDATE work_items SET crm_title=?,crm_company=?,crm_first_name=?,
+                    crm_last_name=?,crm_post=?,crm_target_manager=?,crm_target_portal=?,crm_ready=1
+                    WHERE phone=?""", (*[crm_details[k] for k in allowed], phone))
 
 
 WORK_SORT_KEYS = frozenset((
@@ -583,7 +605,14 @@ def read_contacts(con: sqlite3.Connection, statuses: tuple[str, ...] = (),
                     COALESCE(w.crm_invalid,0) AS crm_invalid,
                     COALESCE(w.crm_ready,0) AS crm_ready,
                     COALESCE(w.crm_synced,'') AS crm_synced,
-                    COALESCE(w.crm_lead_id,0) AS crm_lead_id
+                    COALESCE(w.crm_lead_id,0) AS crm_lead_id,
+                    COALESCE(w.crm_title,'') AS crm_title,
+                    COALESCE(w.crm_company,'') AS crm_company,
+                    COALESCE(w.crm_first_name,'') AS crm_first_name,
+                    COALESCE(w.crm_last_name,'') AS crm_last_name,
+                    COALESCE(w.crm_post,'') AS crm_post,
+                    COALESCE(w.crm_target_manager,'') AS crm_target_manager,
+                    COALESCE(w.crm_target_portal,'') AS crm_target_portal
              FROM contacts c JOIN companies p ON p.id=c.company_id
              LEFT JOIN contact_verifications v ON v.contact_id=c.id
              LEFT JOIN work_items w ON w.phone=c.phone

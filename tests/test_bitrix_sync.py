@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from pbradar.bitrix_sync import SyncError, TODO_TITLE, apply, fingerprint, lookup_phone, normalize_webhook, proposal
+from pbradar.bitrix_sync import SyncError, TODO_TITLE, apply, fingerprint, lookup_phone, normalize_webhook, proposal, target_manager
 from pbradar.core import connect_db, read_work_contacts, save_contact, save_work_result, set_work_selected
 
 
@@ -140,6 +140,34 @@ class BitrixTests(unittest.TestCase):
         with self.assertRaises(SyncError):
             apply(api, sample(), "7", plan)
         self.assertEqual(api.writes, [])
+
+    def test_explicit_identity_and_manager(self):
+        api = FakeAPI()
+        row = sample(crm_title="Проєкт готелю", crm_company="ТОВ Будова",
+                     crm_first_name="Олена", crm_last_name="Тест", crm_post="Архітектор",
+                     crm_target_manager="9", crm_target_portal="example.invalid")
+        target = target_manager(row, "example.invalid", "7")
+        self.assertEqual(target, "9")
+        with self.assertRaises(SyncError):
+            target_manager(row, "other.invalid", "7")
+        plan = proposal(api, row, target)
+        self.assertIn("TITLE", plan["conflicts"])
+        apply(api, row, target, plan)
+        fields = api.writes[0][1]["fields"]
+        self.assertEqual(fields["ASSIGNED_BY_ID"], 9)
+        self.assertEqual(fields["TITLE"], "Проєкт готелю")
+        self.assertEqual(fields["NAME"], "Олена")
+        self.assertEqual(fields["LAST_NAME"], "Тест")
+        self.assertEqual(fields["POST"], "Архітектор")
+        self.assertEqual(api.writes[-1][1]["responsibleId"], 9)
+
+    def test_empty_fields_do_not_clear_crm(self):
+        api = FakeAPI()
+        api.lead.update(NAME="Іван", TITLE="Проєкт")
+        row = sample(crm_first_name="", crm_title="")
+        apply(api, row, "7", proposal(api, row, "7"))
+        self.assertEqual(api.lead["NAME"], "Іван")
+        self.assertEqual(api.lead["TITLE"], "Проєкт")
 
     def test_fingerprint_changes_with_followup_or_account(self):
         row = sample()

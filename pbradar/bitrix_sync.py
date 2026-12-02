@@ -195,10 +195,32 @@ def lookup_phone(api, phone, manager, cache=None):
             "mine": bool(matches) and not errors and all(m["owner"] == str(manager) for m in matches)}
 
 
+CRM_FIELDS = {"crm_title": "TITLE", "crm_company": "COMPANY_TITLE",
+              "crm_first_name": "NAME", "crm_last_name": "LAST_NAME", "crm_post": "POST"}
+
+
+def target_manager(row, portal, default):
+    target = str(row.get("crm_target_manager") or "")
+    if target:
+        if row.get("crm_target_portal") != portal or not target.isdigit() or int(target) <= 0:
+            raise SyncError("Перевиберіть відповідального: інший портал або некоректний ID.")
+        return target
+    return str(default)
+
+
+def explicit_fields(row):
+    return {field: str(row.get(key) or "").strip() for key, field in CRM_FIELDS.items()
+            if str(row.get(key) or "").strip()}
+
+
 def fingerprint(row, portal, manager):
     keys = ("phone", "name", "category", "region", "website", "source_url", "status",
             "contact_result", "last_contact_date", "next_contact_date", "crm_invalid")
-    return hashlib.sha256(json.dumps([portal, manager, [row.get(k) for k in keys]],
+    payload = [portal, manager, [row.get(k) for k in keys]]
+    extra = explicit_fields(row)
+    if extra or row.get("crm_target_manager"):
+        payload.append([extra, row.get("crm_target_manager"), row.get("crm_target_portal")])
+    return hashlib.sha256(json.dumps(payload,
                                      ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
 
@@ -224,13 +246,18 @@ def proposal(api, row, manager, allow_create=False):
     if not isinstance(lead, dict) or lead.get("STATUS_SEMANTIC_ID") != "P":
         return {"action": "skip", "reason": "Лід закритий або статус не підтверджено"}
     name = str(lead.get("COMPANY_TITLE") or "").strip()
-    if name and name.casefold() != row["name"].strip().casefold():
+    company_names = {row["name"].strip().casefold(), str(row.get("crm_company") or "").strip().casefold()}
+    if name and name.casefold() not in company_names:
         return {"action": "skip", "reason": "Інша назва компанії в CRM: " + name}
     old = str(lead.get("ASSIGNED_BY_ID") or "")
     if not old.isdigit():
         return {"action": "skip", "reason": "Не вдалося перевірити відповідального"}
+    previous = {field: str(lead.get(field) or "") for field in explicit_fields(row)}
+    conflicts = [field for field, value in explicit_fields(row).items()
+                 if previous[field].strip() and previous[field].strip() != value]
     return {"action": "update", "id": ids[0], "owner": old, "company": name,
             "title": str(lead.get("TITLE") or ""), "status": lead.get("STATUS_ID"),
+            "previous": previous, "conflicts": conflicts,
             "reason": f"Лід #{ids[0]} · відповідальний {old} → {manager}"}
 
 
@@ -267,6 +294,7 @@ def apply(api, row, manager, approved, allow_create=False, before_create=None):
     if fresh["action"] == "create":
         fields.update(TITLE=row["name"], COMPANY_TITLE=row["name"],
                       PHONE=[{"VALUE": row["phone"], "VALUE_TYPE": "WORK"}])
+        fields.update(explicit_fields(row))
         if before_create is not None:
             before_create()
         lead_id = positive_id(api.call("crm.lead.add", fields=fields))
@@ -278,6 +306,8 @@ def apply(api, row, manager, approved, allow_create=False, before_create=None):
         title = fresh["title"].strip().casefold()
         if not title or re.match(r"^(вхідний|вихідний|incoming|outgoing) (дзвінок|call)(\s|$|:)", title):
             fields["TITLE"] = row["name"]
+        fields.update({key: value for key, value in explicit_fields(row).items()
+                       if fresh["previous"].get(key) != value})
         if fresh["owner"] == str(manager):
             fields.pop("ASSIGNED_BY_ID")
         if fields and api.call("crm.lead.update", id=lead_id, fields=fields) is not True:
