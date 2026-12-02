@@ -9,7 +9,7 @@ import threading
 import time
 import tkinter as tk
 import webbrowser
-from tkinter import messagebox, simpledialog, ttk
+from tkinter import messagebox, ttk
 
 import customtkinter as ctk
 
@@ -677,15 +677,83 @@ class WorkQueueWindow(ctk.CTkToplevel):
     def configure_crm(self):
         if self._sync_busy:
             return
-        url = simpledialog.askstring(
-            "Підключення Bitrix24",
-            "Вставте базовий HTTPS URL вхідного вебхука.\n"
-            "Рекомендовано персональний вебхук із правом CRM.\n"
-            "Ключ зберігається лише в цьому профілі Windows.",
-            show="*", parent=self)
-        if not url:
-            return
+        dialog = ctk.CTkToplevel(self)
+        dialog.title("Підключення Bitrix24")
+        dialog.geometry("650x280")
+        dialog.resizable(False, False)
+        dialog.transient(self)
+        ctk.CTkLabel(dialog, text="URL вхідного вебхука Bitrix24",
+                     font=(FONT, 16, "bold")).pack(anchor="w", padx=20, pady=(18, 8))
+        ctk.CTkLabel(dialog, text="Скопіюйте URL у Bitrix24 та натисніть «Вставити».\n"
+                     "Ключ зберігається у захищеному профілі Windows.",
+                     justify="left", wraplength=600).pack(anchor="w", padx=20, pady=(0, 10))
+        line = ctk.CTkFrame(dialog, fg_color="transparent")
+        line.pack(fill="x", padx=20)
+        value = tk.StringVar()
+        entry = tk.Entry(line, textvariable=value, show="*", font=(FONT, 12),
+                         bg="#182740", fg=TEXT, insertbackground=TEXT, relief="flat")
+        entry.pack(side="left", fill="x", expand=True, ipady=9)
 
+        def paste(_event=None):
+            try:
+                copied = dialog.clipboard_get()
+            except tk.TclError:
+                messagebox.showwarning("Bitrix24", "Буфер обміну не містить тексту.", parent=dialog)
+                return "break"
+            if isinstance(copied, str):
+                value.set(copied.strip())
+                entry.icursor("end")
+            return "break"
+
+        def select_all(_event=None):
+            entry.selection_range(0, "end")
+            entry.icursor("end")
+            return "break"
+
+        # Windows virtual-key codes work even with a Ukrainian keyboard layout.
+        def ctrl_key(event):
+            if event.keycode == 86:
+                return paste(event)
+            if event.keycode == 65:
+                return select_all(event)
+            return None
+
+        entry.bind("<Control-KeyPress>", ctrl_key)
+        entry.bind("<Control-v>", paste)
+        entry.bind("<Control-V>", paste)
+        entry.bind("<Shift-Insert>", paste)
+        entry.bind("<<Paste>>", paste)
+        menu = tk.Menu(entry, tearoff=False)
+        menu.add_command(label="Вставити", command=paste)
+        menu.add_command(label="Виділити все", command=select_all)
+        def popup_menu(event):
+            try:
+                menu.tk_popup(event.x_root, event.y_root)
+            finally:
+                menu.grab_release()
+        entry.bind("<Button-3>", popup_menu)
+        ctk.CTkButton(line, text="Вставити", width=100, command=paste).pack(side="left", padx=(10, 0))
+
+        actions = ctk.CTkFrame(dialog, fg_color="transparent")
+        actions.pack(fill="x", padx=20, pady=18)
+        def submit(_event=None):
+            url = value.get().strip()
+            if not url:
+                messagebox.showwarning("Bitrix24", "Вставте URL вебхука.", parent=dialog)
+                return
+            value.set("")
+            dialog.destroy()
+            self._connect_crm(url)
+        ctk.CTkButton(actions, text="Скасувати", fg_color=PANEL_RAISED,
+                      command=dialog.destroy).pack(side="left")
+        ctk.CTkButton(actions, text="Підключити", fg_color=ACCENT,
+                      command=submit).pack(side="right")
+        entry.bind("<Return>", submit)
+        dialog.bind("<Escape>", lambda _: dialog.destroy())
+        dialog.grab_set()
+        entry.focus_force()
+
+    def _connect_crm(self, url):
         def check():
             api = Bitrix(url)
             profile = api.profile()
