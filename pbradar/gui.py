@@ -33,7 +33,7 @@ from .osm_index import build_osm_index, find_indexed_leads, index_is_current, IN
 from .osm_storage import OSM_FILE, cleanup_abandoned_download, inspect_osm
 from .shared_osm import SHARED_INDEX, refresh_shared, shared_metadata
 from .osm_enrich import known_websites, enrich_website
-from .prozorro import read_cursor, scan_prozorro
+from .new_sources import scan_new_sources
 from .sources import SOURCE_STYLES, group_source_label, source_label
 from .verification import verify_saved
 
@@ -105,7 +105,11 @@ class App(ctk.CTk):
         with connect_db() as con:
             saved_widths = read_column_widths(con)
             ownership_mode = read_setting(con, "ownership_filter", OWNERSHIP_FILTERS[0])
-            source_enabled = read_setting(con, "show_prozorro", "1") != "0"
+            # Prozorro paused by decision; retain old data and opt-in visibility.
+            if not read_setting(con, "prozorro_paused_v073"):
+                write_setting(con, "show_prozorro", "0")
+                write_setting(con, "prozorro_paused_v073", "1")
+            source_enabled = read_setting(con, "show_prozorro", "0") != "0"
             # The old three-pane layout could leave a huge, empty status pane.
             # Start from a clean two-pane setting rather than reusing that data.
             self.saved_filter_ratio = read_setting(con, "filter_pane_ratio_v2", "")
@@ -170,7 +174,7 @@ class App(ctk.CTk):
         self.stop_btn = self.button(toolbar, "■   Зупинити", self.stop_search, PANEL_RAISED)
         self.osm_search_btn = self.button(toolbar, "OSM · пошук", self.start_search, PANEL_RAISED,
                                           width=110)
-        self.prozorro_btn = self.button(toolbar, "Prozorro · контакти", self.start_prozorro,
+        self.new_sources_btn = self.button(toolbar, "Нові джерела", self.start_new_sources,
                                        "#24528a", width=145)
         self.lun_btn = self.button(toolbar, "ЛУН · забудовники", self.start_lun,
                                    "#24528a", width=145)
@@ -230,7 +234,7 @@ class App(ctk.CTk):
             command=self.change_visibility, width=170, fg_color="#233a58",
             button_color="#2d5b81", font=(FONT, 11), dropdown_font=(FONT, 11))
         self.ownership_filter.pack(side="left", padx=(0, 18))
-        ctk.CTkSwitch(visibility_line, text="Показувати Prozorro", variable=self.show_prozorro,
+        ctk.CTkSwitch(visibility_line, text="Архів Prozorro", variable=self.show_prozorro,
                       command=self.change_visibility, progress_color=ACCENT,
                       button_color="#d5fdf6", font=(FONT, 11)).pack(side="left")
         self.ownership_selected = ctk.CTkOptionMenu(
@@ -314,7 +318,7 @@ class App(ctk.CTk):
         legend.pack(fill="x", padx=16, pady=(5, 8))
         ctk.CTkLabel(legend, text="Джерела:", text_color=MUTED,
                      font=(FONT, 10)).pack(side="left", padx=(0, 9))
-        for label in ("ЛУН", "List.in.ua", "NOVOBUDOVY", "Prozorro", "OSM", "Сайт", "Без джерела"):
+        for label in ("ЛУН", "List.in.ua", "NOVOBUDOVY", "DECOR.ua", "КБУ", "DIM.RIA", "OSM", "Сайт"):
             ctk.CTkLabel(legend, text="● " + label, text_color=SOURCE_STYLES[label][0],
                          font=(FONT, 10)).pack(side="left", padx=(0, 13))
         self.layout.bind("<ButtonRelease-1>", lambda _event: self.after(80, self.save_pane_ratios))
@@ -496,7 +500,7 @@ class App(ctk.CTk):
         self._set_filters(self.cat_vars, True)
         self._set_filters(self.reg_vars, True)
         self.ownership_mode.set("Усі")
-        self.show_prozorro.set(True)
+        self.show_prozorro.set(False)
         self.only_new.set(False)
         self.search_var.set("")
         self.change_visibility()
@@ -624,7 +628,7 @@ class App(ctk.CTk):
                     self.start_btn.configure(state="normal")
                     self.osm_search_btn.configure(state="normal")
                     self.lun_btn.configure(state="normal")
-                    self.prozorro_btn.configure(state="normal")
+                    self.new_sources_btn.configure(state="normal")
                     self.verify_btn.configure(state="normal")
                     self.download_btn.configure(state="normal")
                     self.source_btn.configure(state="normal")
@@ -637,7 +641,7 @@ class App(ctk.CTk):
                     self.start_btn.configure(state="normal")
                     self.osm_search_btn.configure(state="normal")
                     self.lun_btn.configure(state="normal")
-                    self.prozorro_btn.configure(state="normal")
+                    self.new_sources_btn.configure(state="normal")
                     self.verify_btn.configure(state="normal")
                     self.download_btn.configure(state="normal")
                     self.source_btn.configure(state="normal")
@@ -658,7 +662,7 @@ class App(ctk.CTk):
         self.start_btn.configure(state="disabled")
         self.osm_search_btn.configure(state="disabled")
         self.lun_btn.configure(state="disabled")
-        self.prozorro_btn.configure(state="disabled")
+        self.new_sources_btn.configure(state="disabled")
         self.verify_btn.configure(state="disabled")
         self.download_btn.configure(state="disabled")
         self.source_btn.configure(state="disabled")
@@ -726,6 +730,10 @@ class App(ctk.CTk):
                     lun_text = f" ЛУН: {lun['profiles']} профілів, нових {lun['new']}."
                 except RuntimeError as exc:
                     lun_text = f" ЛУН тимчасово недоступний: {exc}."
+            extra = scan_new_sources(categories, regions, cancel=self.cancel,
+                                     progress=lambda s: self.ui_event("message", s),
+                                     refresh=lambda: self.ui_event("refresh", None))
+            lun_text += f" Нові джерела: +{extra['new']} номерів, повторів {extra['duplicates']}."
             verification_summary = self.verify_after_source()
             return (verification_summary
                     + f"Каталоги: сторінок {found['pages']:,}, контактних записів "
@@ -830,46 +838,21 @@ class App(ctk.CTk):
 
         self.run_task(work)
 
-    def start_prozorro(self):
+    def start_new_sources(self):
         categories = {name for name, var in self.cat_vars.items() if var.get()}
         regions = {name for name, var in self.reg_vars.items() if var.get()}
         if not categories or not regions:
-            messagebox.showwarning("Фільтри", "Вибери хоча б одну категорію та область.")
+            messagebox.showwarning("Фільтри", "Вибери напрямки та області.")
             return
-        available = {"Відділи закупівель", "Архітектори", "Архітектурні бюро",
-                     "Проєктні організації", "Будівельні компанії", "Монтажні організації",
-                     "Будівництво складів", "Протипожежні системи",
-                     "Ландшафтні дизайнери", "Дизайнери інтер'єру"}
-        if not (categories & available):
-            messagebox.showinfo("Prozorro", "Для цього джерела вибери закупівлі, архітекторів, "
-                                "дизайнерів, проєктні, будівельні або монтажні організації.")
-            return
-        with connect_db() as con:
-            has_cursor = bool(read_cursor(con))
-        resume = True
-        if has_cursor:
-            answer = messagebox.askyesnocancel(
-                "Prozorro · продовження пошуку",
-                "Продовжити з останньої перевіреної сторінки?\n\n"
-                "Так — шукати старіші записи без повторного проходу.\n"
-                "Ні — почати з найновіших тендерів.\n"
-                "Скасувати — не запускати пошук.")
-            if answer is None:
-                return
-            resume = answer
         self.update_list_filters()
 
         def work():
-            result = scan_prozorro(
-                categories, set() if len(regions) == len(REGIONS) else regions,
-                cancel=self.cancel, resume=resume,
-                progress=lambda s: self.ui_event("message", s),
-                refresh=lambda: self.ui_event("refresh", None))
-            verification_summary = self.verify_after_source()
-            return (verification_summary
-                    + f"Prozorro: переглянуто {result['examined']:,} закупівель, "
-                    f"контактів {result['leads']:,}, нових номерів {result['new']:,}.")
-
+            r = scan_new_sources(categories, regions, cancel=self.cancel,
+                                 progress=lambda s: self.ui_event("message", s),
+                                 refresh=lambda: self.ui_event("refresh", None))
+            return (f"Нові джерела: кандидатів {r['candidates']}, нових номерів {r['new']}, "
+                    f"повторів {r['duplicates']}, без номера {r['no_phone']}, "
+                    f"недоступних сторінок {r['unavailable']}.")
         self.run_task(work)
 
     def stop_search(self):

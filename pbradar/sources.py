@@ -5,6 +5,9 @@ SOURCE_STYLES = {
     "ЛУН": ("#c9a0ff", "#241e35"),
     "List.in.ua": ("#70d1e6", "#15303c"),
     "NOVOBUDOVY": ("#ffb678", "#352819"),
+    "DECOR.ua": ("#f2b6d5", "#352335"),
+    "КБУ": ("#a7c9fb", "#1c2a45"),
+    "DIM.RIA": ("#a9dfb7", "#1e3428"),
     "Prozorro": ("#e3c86d", "#322d1b"),
     "OSM": ("#80d7a0", "#183029"),
     "Сайт": ("#98b9ff", "#1b2b44"),
@@ -31,6 +34,12 @@ def source_label(url: str) -> str:
         return "List.in.ua"
     if host == "novobudovy.com" or host.endswith(".novobudovy.com"):
         return "NOVOBUDOVY"
+    if host == "decor.ua" or host.endswith(".decor.ua"):
+        return "DECOR.ua"
+    if host == "kbu.org.ua" or host.endswith(".kbu.org.ua"):
+        return "КБУ"
+    if host == "dom.ria.com":
+        return "DIM.RIA"
     if host == "prozorro.gov.ua" or host.endswith(".prozorro.gov.ua"):
         return "Prozorro"
     if host in {"osm.org", "openstreetmap.org"} or host.endswith(".openstreetmap.org"):

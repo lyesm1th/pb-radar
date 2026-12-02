@@ -158,7 +158,7 @@ class PoliteCatalogReader:
         host = urlparse(url).hostname or ""
         # Catalog URLs are built internally; user-supplied URLs are never
         # fetched here. Restrict both redirects and robots to known sources.
-        if host not in {"list.in.ua", "novobudovy.com", "lun.ua"}:
+        if host not in {"list.in.ua", "novobudovy.com", "lun.ua", "www.decor.ua", "kbu.org.ua", "dom.ria.com"}:
             return False
         if host not in self.robots:
             try:

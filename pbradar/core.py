@@ -219,6 +219,10 @@ def connect_db(path: Path = DB_PATH) -> sqlite3.Connection:
             UNIQUE(company_id, phone)
         );
         CREATE INDEX IF NOT EXISTS idx_contacts_phone ON contacts(phone);
+        CREATE TABLE IF NOT EXISTS contact_sources (
+            phone TEXT NOT NULL, source_url TEXT NOT NULL, first_seen TEXT NOT NULL,
+            last_seen TEXT NOT NULL, PRIMARY KEY(phone,source_url)
+        );
         CREATE TABLE IF NOT EXISTS company_categories (
             company_id INTEGER NOT NULL REFERENCES companies(id),
             category TEXT NOT NULL,
@@ -261,6 +265,11 @@ def connect_db(path: Path = DB_PATH) -> sqlite3.Connection:
             updated_at TEXT NOT NULL DEFAULT ''
         );
     """)
+    # Backfill provenance once, without changing contact status or work history.
+    if not con.execute("SELECT 1 FROM app_settings WHERE key='contact_sources_backfilled'").fetchone():
+        con.execute("""INSERT OR IGNORE INTO contact_sources(phone,source_url,first_seen,last_seen)
+                       SELECT phone,source_url,found_at,checked_at FROM contacts WHERE source_url != ''""")
+        con.execute("INSERT OR IGNORE INTO app_settings(key,value) VALUES('contact_sources_backfilled','1')")
     # Upgrade pre-0.4.1 databases in place, keeping all manager statuses.
     columns = {row["name"] for row in con.execute("PRAGMA table_info(companies)")}
     migrating = "ownership" not in columns
@@ -371,6 +380,10 @@ def save_contact(con: sqlite3.Connection, name: str, category: str, region: str,
     Returns True only if this *phone number* has never been seen before, even
     when the same public number appears on another company's website.
     """
+    normalized = parse_ua_phones(phone)
+    if len(normalized) != 1:
+        raise ValueError("Очікується один коректний український телефон")
+    phone = normalized[0]
     now = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
     key = company_key(name, website, region)
     if ownership not in OWNERSHIP_TYPES:
@@ -430,6 +443,10 @@ def save_contact(con: sqlite3.Connection, name: str, category: str, region: str,
             source_url=CASE WHEN excluded.source_url != '' THEN excluded.source_url ELSE contacts.source_url END,
             role=CASE WHEN contacts.role='Не визначено' THEN excluded.role ELSE contacts.role END
     """, (company_id, phone, role, inherited_status, now, now, source_url))
+    if source_url:
+        con.execute("""INSERT INTO contact_sources(phone,source_url,first_seen,last_seen)
+                       VALUES(?,?,?,?) ON CONFLICT(phone,source_url)
+                       DO UPDATE SET last_seen=excluded.last_seen""", (phone, source_url, now, now))
     return prior is None
 
 
