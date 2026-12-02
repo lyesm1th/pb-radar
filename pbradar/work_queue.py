@@ -1200,7 +1200,15 @@ class WorkQueueWindow(ctk.CTkToplevel):
             window = ctk.CTkToplevel(self)
             window.title("SYNC · Перевірка перед записом")
             window.geometry("820x520")
+            window.minsize(540, 360)
             window.transient(self)
+            # Reserve footer space before the expanding report and transfer list.
+            buttons = ctk.CTkFrame(window, fg_color="transparent")
+            buttons.pack(side="bottom", fill="x", padx=16, pady=(8, 12))
+            body = ctk.CTkFrame(window, fg_color="transparent")
+            body.pack(fill="both", expand=True)
+            body.grid_columnconfigure(0, weight=1)
+            body.grid_rowconfigure(1, weight=1)
             ready = [(row, plan) for row, plan in plans if plan["action"] != "skip"]
             # Never transfer another manager's lead on a blanket batch confirmation.
             # Each such transfer requires its own explicit selection.
@@ -1208,9 +1216,9 @@ class WorkQueueWindow(ctk.CTkToplevel):
             transfers = [(row, plan) for row, plan in ready
                          if plan["action"] == "update" and
                          (plan["owner"] != manager or plan["owner"] != target_manager(row, portal, manager))]
-            ctk.CTkLabel(window, text=f"{config['label']} · до запису: {len(ready)} · пропусків: {len(plans)-len(ready)}").pack(pady=12)
-            report = ctk.CTkTextbox(window, wrap="word")
-            report.pack(fill="both", expand=True, padx=16, pady=(0, 12))
+            ctk.CTkLabel(body, text=f"{config['label']} · до запису: {len(ready)} · пропусків: {len(plans)-len(ready)}").grid(row=0, column=0, sticky="ew", pady=10)
+            report = ctk.CTkTextbox(body, wrap="word", height=90)
+            report.grid(row=1, column=0, sticky="nsew", padx=16, pady=(0, 8))
             for row, plan in plans:
                 report.insert("end", f"{row['name']} · {row['phone']}\n"
                               f"{plan['reason']}\n"
@@ -1222,9 +1230,10 @@ class WorkQueueWindow(ctk.CTkToplevel):
                               f"Коментар: {row.get('contact_result') or '—'}\n\n")
             report.configure(state="disabled")
             if transfers:
-                ctk.CTkLabel(window, text="Окремо підтвердьте передачу лідів інших менеджерів:").pack(anchor="w", padx=16)
-                choices = ctk.CTkScrollableFrame(window, height=min(130, 35 * len(transfers)))
-                choices.pack(fill="x", padx=16, pady=(0, 6))
+                ctk.CTkLabel(body, text="Позначте ліди, передачу яких підтверджуєте:").grid(row=2, column=0, sticky="w", padx=16)
+                choices = (ctk.CTkFrame(body) if len(transfers) == 1
+                           else ctk.CTkScrollableFrame(body, height=min(100, 30 * len(transfers))))
+                choices.grid(row=3, column=0, sticky="ew", padx=16, pady=(0, 4))
                 for row, plan in transfers:
                     flag = tk.BooleanVar(value=False)
                     transfer_vars[row["phone"]] = flag
@@ -1240,11 +1249,21 @@ class WorkQueueWindow(ctk.CTkToplevel):
                 window.destroy()
                 send(selected)
 
-            buttons = ctk.CTkFrame(window, fg_color="transparent")
-            buttons.pack(fill="x", padx=16, pady=(0, 12))
             ctk.CTkButton(buttons, text="Скасувати", command=window.destroy).pack(side="left")
-            ctk.CTkButton(buttons, text="Підтвердити запис", fg_color=ACCENT, command=write,
-                          state="normal" if ready else "disabled").pack(side="right")
+            confirm = ctk.CTkButton(buttons, text="Підтвердити запис", fg_color="#24834e", command=write,
+                                    width=190, state="disabled")
+            confirm.pack(side="right")
+
+            def update_confirm(*_):
+                count = sum(row["phone"] not in transfer_vars or transfer_vars[row["phone"]].get()
+                            for row, _plan in ready)
+                confirm.configure(text=f"Підтвердити запис ({count})",
+                                  state="normal" if count else "disabled")
+
+            for flag in transfer_vars.values():
+                flag.trace_add("write", update_confirm)
+            update_confirm()
+            window.bind("<Escape>", lambda _event: window.destroy())
             window.grab_set()
 
         self._background("Перевірка лідів у CRM", preview, review)
