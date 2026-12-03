@@ -10,7 +10,7 @@ from .mailhunt import init_schema
 from .mailhunt_campaigns import init_campaigns,get_campaign
 from .mailhunt_secrets import SETTING,unseal_key
 from .mailhunt_brevo import BrevoClient
-from .mailhunt_marketing import (marketing_payload,init_exports,reserve_export,finish_export,create_remote_draft)
+from .mailhunt_marketing import (marketing_payload,init_exports,reserve_export,finish_export,create_remote_draft,campaign_report)
 
 
 def build_marketing_export(win,panel,selected_campaign):
@@ -86,6 +86,52 @@ def build_marketing_export(win,panel,selected_campaign):
             init_exports(con)
             rows = con.execute("SELECT campaign_id,status,remote_id,updated_at FROM mh_marketing_exports ORDER BY id DESC LIMIT 20").fetchall()
         messagebox.showinfo("MailHunt","\n".join(f"План #{r[0]} | {r[1]} | Brevo #{r[2] or '—'} | {r[3]}" for r in rows) or "Історія порожня",parent=win)
+
+    def report():
+        try:
+            cid = selected_campaign()
+            with closing(connect_db()) as con:
+                init_exports(con)
+                row = con.execute("SELECT remote_id FROM mh_marketing_exports WHERE campaign_id=? AND status='created' ORDER BY id DESC LIMIT 1",(cid,)).fetchone()
+                encrypted = read_setting(con,SETTING,"")
+            if not row or not encrypted:
+                raise ValueError("Потрібні збережений ключ і чернетка Brevo")
+            remote_id = row[0]
+        except Exception as exc:
+            messagebox.showerror("MailHunt",str(exc),parent=win)
+            return
+        report_button.configure(state="disabled")
+
+        def work():
+            try:
+                with closing(BrevoClient(unseal_key(encrypted))) as api:
+                    data = campaign_report(api,remote_id)
+                labels = {"status":"Статус","sent":"Надіслано","delivered":"Доставлено","uniqueViews":"Унікальні відкриття",
+                          "uniqueClicks":"Унікальні кліки","hardBounces":"Постійні помилки","softBounces":"Тимчасові помилки",
+                          "unsubscriptions":"Відписки","complaints":"Скарги"}
+                lines = [f"{labels[k]}: {v if v is not None else 'немає даних'}" for k,v in data.items()]
+                reports.put(("ok","\n".join(lines)))
+            except Exception:
+                reports.put(("error","Звіт Brevo недоступний"))
+
+        def poll():
+            try:
+                kind,msg = reports.get_nowait()
+            except queue.Empty:
+                win.after(150,poll)
+                return
+            report_button.configure(state="normal")
+            if kind == "ok":
+                messagebox.showinfo("MailHunt",msg,parent=win)
+            else:
+                messagebox.showerror("MailHunt",msg,parent=win)
+
+        threading.Thread(target=work,daemon=True).start()
+        win.after(150,poll)
+
+    reports = queue.Queue()
+    report_button = ctk.CTkButton(frame,text="Статистика кампанії Brevo",command=report)
+    report_button.pack(anchor="w",padx=12,pady=5)
 
     button = ctk.CTkButton(frame,text="Створити чернетку у Brevo",command=export)
     button.pack(anchor="w",padx=12,pady=5)
