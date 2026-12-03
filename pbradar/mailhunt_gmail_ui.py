@@ -104,3 +104,69 @@ def build_gmail_settings(win,panel):
         b=ctk.CTkButton(frame,text=label,command=callback)
         b.pack(anchor="w",padx=12,pady=5)
         buttons.append(b)
+
+
+def build_gmail_draft_send(win,panel,get_draft_id):
+    from .mailhunt import init_schema
+    from .mailhunt_gmail import init_individual_log,send_requested_draft
+    results=queue.Queue()
+    status=ctk.CTkLabel(panel,text="Gmail: виберіть збережену відповідь на запит клієнта",wraplength=700)
+    status.pack(anchor="w",pady=5)
+
+    def send():
+        try:
+            draft_id=get_draft_id()
+            with closing(connect_db()) as con:
+                init_schema(con)
+                row=con.execute("SELECT email,subject,body FROM mh_drafts WHERE id=?",(draft_id,)).fetchone()
+                encrypted=read_setting(con,SETTING,"")
+            if not row or not encrypted:
+                raise ValueError("Виберіть чернетку та підключіть Gmail")
+            reviewed=tuple(row)
+        except Exception as exc:
+            messagebox.showerror("MailHunt",str(exc),parent=win)
+            return
+        # A dedicated read-only review window shows the exact saved text.
+        review=ctk.CTkToplevel(win)
+        review.title("MailHunt · Перевірка листа Gmail")
+        review.geometry("700x550")
+        review.transient(win)
+        ctk.CTkLabel(review,text="Кому: "+reviewed[0]).pack(anchor="w",padx=16,pady=8)
+        ctk.CTkLabel(review,text="Тема: "+reviewed[1],wraplength=640).pack(anchor="w",padx=16)
+        preview=ctk.CTkTextbox(review)
+        preview.pack(fill="both",expand=True,padx=16,pady=8)
+        preview.insert("1.0",reviewed[2])
+        preview.configure(state="disabled")
+
+        def approve():
+            if not messagebox.askyesno("MailHunt","Підтвердьте, що адресат запросив саме цю інформацію. Надіслати один лист?",parent=review):
+                return
+            review.destroy()
+            button.configure(state="disabled")
+            def work():
+                try:
+                    creds,expected=restore_credentials(encrypted)
+                    with closing(connect_db()) as con:
+                        init_schema(con)
+                        init_individual_log(con)
+                        mid=send_requested_draft(con,creds,expected,draft_id,reviewed)
+                    results.put(("ok","Google прийняв лист: "+mid))
+                except Exception as exc:
+                    results.put(("error","Лист не підтверджено. Перевірте дозвіл, стоп-лист, авторизацію та Надіслані Gmail."))
+            def poll():
+                try:
+                    kind,msg=results.get_nowait()
+                except queue.Empty:
+                    win.after(150,poll)
+                    return
+                button.configure(state="normal")
+                status.configure(text=msg)
+                if kind=="error":
+                    messagebox.showerror("MailHunt",msg,parent=win)
+            threading.Thread(target=work,daemon=True).start()
+            win.after(150,poll)
+        ctk.CTkButton(review,text="Підтвердити та надіслати",command=approve,fg_color=ctk.ACCENT).pack(anchor="e",padx=16,pady=12)
+        review.grab_set()
+
+    button=ctk.CTkButton(panel,text="Надіслати вибрану чернетку через Gmail",command=send)
+    button.pack(anchor="w",pady=5)
