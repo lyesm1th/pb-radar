@@ -165,6 +165,9 @@ def send_requested_draft(con,credentials,expected,draft_id,reviewed,session=None
     """Send one reviewed response to an explicitly requesting contact, not a campaign."""
     from google.auth.transport.requests import AuthorizedSession
     from .mailhunt import eligible
+    from .mailhunt_templates import init_templates,reserve_template,finish_template
+    with con:
+        init_templates(con)
     expected=normalize_email(expected)
     own=session is None
     session=session or AuthorizedSession(credentials)
@@ -182,6 +185,7 @@ def send_requested_draft(con,credentials,expected,draft_id,reviewed,session=None
                 raise ValueError("Потрібен підтверджений запит клієнта; перевірте стоп-лист")
             if con.execute("SELECT 1 FROM mh_gmail_individual WHERE draft_id=?",(draft_id,)).fetchone():
                 raise ValueError("Ця чернетка вже передавалася. Перевірте Надіслані Gmail.")
+            reserve_template(con,draft_id,recipient)
             message=EmailMessage()
             message["From"]=formataddr((SENDER_NAME,expected))
             message["To"]=normalize_email(recipient)
@@ -205,9 +209,11 @@ def send_requested_draft(con,credentials,expected,draft_id,reviewed,session=None
         except Exception:
             with con:
                 con.execute("UPDATE mh_gmail_individual SET status='unknown' WHERE draft_id=?",(draft_id,))
+                finish_template(con,draft_id,"unknown")
             raise ValueError("Результат невідомий. Не повторюйте без перевірки Gmail.") from None
         with con:
             con.execute("UPDATE mh_gmail_individual SET status='accepted',message_id=? WHERE draft_id=?",(mid,draft_id))
+            finish_template(con,draft_id,"accepted")
         return mid
     finally:
         if own:
