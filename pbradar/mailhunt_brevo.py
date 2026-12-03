@@ -19,7 +19,7 @@ class BrevoClient:
         self._session = session if session is not None else requests.Session()
 
     def _get(self, path, params=None):
-        if path not in ("/account", "/senders", "/senders/domains", "/smtp/statistics/events"):
+        if path not in ("/account", "/senders", "/senders/domains", "/smtp/statistics/events", "/contacts", "/smtp/blockedContacts"):
             raise BrevoError("Недозволений API-запит")
         try:
             response = self._session.get(BASE_URL + path,
@@ -112,6 +112,38 @@ class BrevoClient:
         return [{"event":str(e.get("event") or ""), "date":str(e.get("date") or "")}
                 for e in events if isinstance(e,dict) and e.get("messageId") == message_id
                 and str(e.get("email") or "").casefold() == recipient.casefold()]
+
+    def _contact_pages(self, path, limit):
+        offset = 0
+        for _ in range(500):
+            data = self._get(path, {"limit":limit,"offset":offset,"sort":"asc"})
+            rows = data.get("contacts")
+            count = data.get("count")
+            if not isinstance(rows,list) or not isinstance(count,int) or count < 0:
+                raise BrevoError("Неповна відповідь стоп-листа Brevo")
+            if any(not isinstance(row,dict) for row in rows):
+                raise BrevoError("Некоректний запис стоп-листа Brevo")
+            yield from rows
+            offset += len(rows)
+            if offset >= count:
+                return
+            if not rows:
+                break
+        raise BrevoError("Не вдалося отримати повний стоп-лист Brevo")
+
+    def suppression_snapshot(self):
+        """Read provider blocks; never change remote subscriptions or infer opt-in."""
+        blocked = {}
+        for path,limit in (("/contacts",1000),("/smtp/blockedContacts",100)):
+            for row in self._contact_pages(path,limit):
+                if path == "/contacts" and row.get("emailBlacklisted") is not True:
+                    continue
+                try:
+                    address = normalize_email(str(row.get("email") or ""))
+                except ValueError:
+                    continue
+                blocked[address.casefold()] = "Brevo: маркетингове блокування" if path == "/contacts" else "Brevo: транзакційне блокування"
+        return blocked
 
     def close(self):
         self._session.close()
