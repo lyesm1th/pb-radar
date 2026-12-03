@@ -1,9 +1,12 @@
 """MailHunt workspace embedded in LeadHunt; local-only preview."""
 from contextlib import closing
+import queue
+import threading
 from tkinter import messagebox
 import customtkinter as ctk
 
 from .core import connect_db
+from .mailhunt_brevo import BrevoClient, BrevoError
 from .mailhunt import TEMPLATES, init_schema, save_address, record_permission, suppress, save_draft, campaign_preview
 
 
@@ -32,6 +35,64 @@ def open_mailhunt(parent, company='', source=''):
         e = ctk.CTkEntry(panel)
         e.pack(fill="x")
         return e
+
+    provider = ctk.CTkFrame(panel)
+    provider.pack(fill="x", pady=12)
+    ctk.CTkLabel(provider, text="Brevo · підключення", font=("Segoe UI", 18, "bold")).pack(anchor="w", padx=12, pady=8)
+    ctk.CTkLabel(provider, text="Ключ лише для поточної перевірки. Не зберігається на диску.").pack(anchor="w", padx=12)
+    key_entry = ctk.CTkEntry(provider, show="*", placeholder_text="API-ключ Brevo")
+    key_entry.pack(fill="x", padx=12, pady=6)
+    status = ctk.CTkLabel(provider, text="Не підключено", wraplength=700, justify="left")
+    status.pack(anchor="w", padx=12, pady=8)
+    results = queue.Queue()
+
+    def check_brevo():
+        secret = key_entry.get()
+        if not secret.strip():
+            status.configure(text="Введіть API-ключ")
+            return
+        key_entry.delete(0, "end")
+        check_btn.configure(state="disabled")
+        status.configure(text="Перевірка Brevo…")
+
+        def work():
+            client = None
+            try:
+                client = BrevoClient(secret)
+                results.put(("ok", client.inspect()))
+            except BrevoError as exc:
+                results.put(("error", str(exc)))
+            except Exception:
+                results.put(("error", "Неочікувана помилка підключення"))
+            finally:
+                if client is not None:
+                    client.close()
+
+        threading.Thread(target=work, daemon=True).start()
+        win.after(120, poll_brevo)
+
+    def poll_brevo():
+        try:
+            kind, data = results.get_nowait()
+        except queue.Empty:
+            win.after(120, poll_brevo)
+            return
+        check_btn.configure(state="normal")
+        if kind == "error":
+            status.configure(text=data)
+            return
+        lines = ["API доступний · " + data["email"]]
+        for plan in data["plans"]:
+            lines.append(f"Тариф: {plan['type']} | {plan['creditsType']}: {plan['credits']}")
+        lines.append("Відправники:")
+        lines.extend(f"{x['email']} — {'активний' if x['active'] else 'неактивний'}" for x in data["senders"])
+        if not data["senders"]:
+            lines.append("Відправників ще немає")
+        lines.append("Доставлення вимкнено; автентифікацію домену потрібно перевірити окремо.")
+        status.configure(text="\n".join(lines))
+
+    check_btn = ctk.CTkButton(provider, text="Перевірити акаунт Brevo", command=check_brevo)
+    check_btn.pack(anchor="w", padx=12, pady=(0, 10))
 
     email = entry("Email одержувача")
     company_name, source_url = company, source
