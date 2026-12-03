@@ -45,6 +45,7 @@ def open_mailhunt(parent, company='', source=''):
                  width=65,height=30,font=(ctk.FONT,11,"bold")).pack(side="right")
 
     tabs=ctk.CTkTabview(win,corner_radius=12,height=600)
+    win.mailhunt_tabs=tabs
     tabs.pack(fill="both",expand=True,padx=20,pady=(0,16))
     panes={}
     for name in ("Контакти","Кампанії","Статистика","Налаштування"):
@@ -266,6 +267,7 @@ def open_mailhunt(parent, company='', source=''):
     ctk.CTkLabel(panel, text="Останні чернетки").pack(anchor="w", pady=(10, 2))
     history.pack(fill="x")
     ctk.CTkButton(panel, text="Відкрити чернетку", command=restore_draft).pack(anchor="w", pady=8)
+    panel=panes["Кампанії"]
     ctk.CTkLabel(panel, text="Аудиторія кампанії · попередній перегляд",
                  font=("Segoe UI", 18, "bold")).pack(anchor="w", pady=(15, 2))
     company_filter = entry("Фільтр за назвою компанії (порожньо = усі)")
@@ -382,6 +384,7 @@ def open_mailhunt(parent, company='', source=''):
         except Exception:
             messagebox.showerror("MailHunt","Не вдалося імпортувати докази згоди. Потрібні колонки email, consent, evidence.",parent=win)
 
+    panel=panes["Контакти"]
     ctk.CTkButton(panel,text="Імпорт підтверджень згоди CSV",command=load_consents).pack(anchor="w",pady=5)
     ctk.CTkButton(panel, text="Імпорт CSV", command=import_csv).pack(anchor="w", pady=5)
     crm_btn = ctk.CTkButton(panel, text="Імпорт моїх контактів Bitrix24", command=import_crm)
