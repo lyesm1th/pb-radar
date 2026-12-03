@@ -879,6 +879,7 @@ class App(ctk.CTk):
                                      progress=lambda s: self.ui_event("message", s),
                                      refresh=lambda: self.ui_event("refresh", None))
             lun_text += f" Нові джерела: +{extra['new']} номерів, повторів {extra['duplicates']}."
+            if not self.cancel.is_set(): lun_text += self.scan_email_contacts(categories,regions)
             return (f"Каталоги: сторінок {found['pages']:,}, контактних записів "
                     f"{found['listed']:,}, нових унікальних номерів {found['new']:,}. "
                     + lun_text + " "
@@ -908,7 +909,8 @@ class App(ctk.CTk):
             catalogs=scan_catalogs({"Будівельні компанії","Архітектори"},target,
                          cancel=self.cancel,progress=msg,refresh=refresh,
                          max_pages_per_topic=1,append_only=True)
-            return summary+f"Каталоги: +{catalogs['new']} номерів, сторінок {catalogs['pages']}, недоступно/помилок {catalogs['unavailable']+catalogs['failed']}. Дані збережені."
+            email_summary=self.scan_email_contacts({"Забудовники","Будівельні компанії","Архітектори"},None) if not self.cancel.is_set() else ""
+            return summary+f"Каталоги: +{catalogs['new']} номерів, сторінок {catalogs['pages']}, недоступно/помилок {catalogs['unavailable']+catalogs['failed']}. Дані збережені."+email_summary
         self.run_task(work)
 
     def scan_email_contacts(self,categories=None,regions=None):
@@ -1017,7 +1019,8 @@ class App(ctk.CTk):
             r = scan_new_sources(categories, regions, cancel=self.cancel,
                                  progress=lambda s: self.ui_event("message", s),
                                  refresh=lambda: self.ui_event("refresh", None))
-            return (f"Нові джерела: кандидатів {r['candidates']}, нових номерів {r['new']}, "
+            email_summary=self.scan_email_contacts(categories,regions) if not self.cancel.is_set() else ""
+            return (email_summary+" "+f"Нові джерела: кандидатів {r['candidates']}, нових номерів {r['new']}, "
                     f"повторів {r['duplicates']}, без номера {r['no_phone']}, "
                     f"недоступних сторінок {r['unavailable']}.")
         self.run_task(work)
