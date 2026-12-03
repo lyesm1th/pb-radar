@@ -1,8 +1,8 @@
 """Local template library and subscription status. No outbound operations."""
 import sqlite3
-from .mailhunt import TEMPLATES, normalize_email, now, suppress, init_schema
+from .mailhunt import TEMPLATES, normalize_email, now, suppress
 
-DEFAULT_KEYS=("introduction","developers","industry","architects")
+DEFAULT_KEYS={"Перше знайомство — після погодження":"introduction","Забудовники":"developers","Промислові підприємства":"industry","Архітектори":"architects"}
 
 
 def init_templates(con):
@@ -15,7 +15,8 @@ def init_templates(con):
         email TEXT COLLATE NOCASE NOT NULL, template_id TEXT NOT NULL,
         draft_id INTEGER NOT NULL, status TEXT NOT NULL, updated_at TEXT NOT NULL,
         PRIMARY KEY(email,template_id))""")
-    for key,(name,(subject,body)) in zip(DEFAULT_KEYS,TEMPLATES.items()):
+    for name,key in DEFAULT_KEYS.items():
+        subject,body=TEMPLATES[name]
         con.execute("INSERT OR IGNORE INTO mh_templates VALUES(?,?,?,?,?)",
                     (key,name,subject,body,now()))
 
@@ -65,7 +66,7 @@ def finish_template(con,draft_id,status):
 def feedback_rows(con):
     rows=con.execute("""SELECT a.email,a.company,a.basis,a.evidence,
         s.reason, (SELECT COUNT(*) FROM mh_gmail_individual g
-        WHERE g.recipient=a.email AND g.status='accepted'),
+        WHERE g.recipient=a.email COLLATE NOCASE AND g.status='accepted'),
         (SELECT COUNT(*) FROM mh_gmail_individual g
         WHERE g.recipient=a.email AND g.status IN ('pending','unknown'))
         FROM mh_addresses a LEFT JOIN mh_suppression s ON s.email=a.email
