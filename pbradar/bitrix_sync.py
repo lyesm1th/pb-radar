@@ -221,6 +221,16 @@ def choose_lead(result, preferred=""):
     return None
 
 
+def default_lead_title(company, draft="", existing=""):
+    """Keep explicit drafts and meaningful CRM titles; replace blank/telephony defaults."""
+    if str(draft or "").strip():
+        return str(draft).strip()
+    title = str(existing or "").strip()
+    if title and not re.match(r"^(вхідний|вихідний|incoming|outgoing) (дзвінок|call)(\s|$|:)", title, re.I):
+        return title
+    return str(company or "").strip()
+
+
 def draft_fields(values, original):
     return {key: value if value.strip() != original.get(key, "").strip() else ""
             for key, value in values.items()}
