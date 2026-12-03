@@ -388,6 +388,7 @@ class App(ctk.CTk):
         self.copy_menu.add_separator()
         self.copy_menu.add_command(label="Відкрити посилання", command=self.open_contact_link)
         self.copy_menu.add_command(label="Деталі звірки", command=self.show_verification_details)
+        self.copy_menu.add_command(label="MailHunt · підготувати лист", command=self.open_mailhunt_selected)
         legend = ctk.CTkFrame(panel, fg_color="transparent")
         legend.pack(fill="x", padx=16, pady=(5, 8))
         ctk.CTkLabel(legend, text="Джерела:", text_color=MUTED,
@@ -465,6 +466,14 @@ class App(ctk.CTk):
             url = visible_link(self.rows[selected[0]])
             if url:
                 webbrowser.open(url)
+
+    def open_mailhunt_selected(self):
+        from .mailhunt_ui import open_mailhunt
+        selected = self.table.selection()
+        if selected and selected[0] in self.rows:
+            row = self.rows[selected[0]]
+            open_mailhunt(self, company=str(row.get("name") or ""),
+                          source=str(row.get("website") or row.get("source_url") or ""))
 
     def open_work_queue(self):
         from .work_queue import WorkQueueWindow
