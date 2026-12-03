@@ -130,3 +130,4 @@ def build_workflow(win,panel):
                       ("Перевірити та надіслати погоджені",lambda:run(True))):
         ctk.CTkButton(panel,text=label,command=cmd).pack(anchor="w",pady=4)
     refresh()
+    return refresh
