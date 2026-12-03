@@ -21,7 +21,7 @@ from .core import (CONTACT_STATUSES, connect_db, read_contacts, read_setting,
                    sort_work_contacts, visible_link, write_setting)
 from .bitrix_sync import (Bitrix, SyncError, apply, explicit_fields, fingerprint, invalid,
                           lookup_phone, proposal, seal, target_manager, unseal,
-                          choose_lead, editable_leads, draft_fields, lead_stages)
+                          choose_lead, editable_leads, draft_fields, lead_stages, default_lead_title)
 from .sources import SOURCE_STYLES, source_label
 from .branding import apply_window_icon
 
@@ -557,7 +557,10 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self.stage_choice.configure(state="readonly" if row and self._stage_options else "disabled", values=list(self._stage_options))
         self.update_crm_detail()
         for key, var in self.crm_vars.items():
-            var.set(row.get(key, "") if row else "")
+            value = row.get(key, "") if row else ""
+            if row and key == "crm_title":
+                value = default_lead_title(row.get("name"), value)
+            var.set(value)
         target = str(row.get("crm_target_manager") or "") if row else ""
         target_portal = row.get("crm_target_portal", "") if row else ""
         self.show_manager(target, target_portal)
@@ -621,7 +624,11 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self._snapshot_stage = item.get("stage", "")
         self.lead_var.set(next((label for label, m in self._lead_choices.items() if m["id"] == item["id"]), ""))
         for key,var in self.crm_vars.items():
-            var.set(draft.get(key) or self._lead_snapshot.get(key, ""))
+            value = draft.get(key) or self._lead_snapshot.get(key, "")
+            if key == "crm_title":
+                company = self.rows.get(self.active_phone or "", {}).get("name", "")
+                value = default_lead_title(company, draft.get(key), self._lead_snapshot.get(key))
+            var.set(value)
         self._stage_options = {f"{name} · {code}":code for code,name in self._stage_labels.items()}
         if self._snapshot_stage and self._snapshot_stage not in self._stage_options.values():
             self._stage_options[self._snapshot_stage] = self._snapshot_stage
