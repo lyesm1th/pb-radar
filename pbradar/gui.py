@@ -473,7 +473,8 @@ class App(ctk.CTk):
         if selected and selected[0] in self.rows:
             row = self.rows[selected[0]]
             open_mailhunt(self, company=str(row.get("name") or ""),
-                          source=str(row.get("website") or row.get("source_url") or ""))
+                          source=str(row.get("website") or row.get("source_url") or ""),
+                          phone_number=str(row.get("phone") or ""))
 
     def open_work_queue(self):
         from .work_queue import WorkQueueWindow
