@@ -17,13 +17,13 @@ from .mailhunt_brevo import BrevoClient, BrevoError
 from .mailhunt import TEMPLATES, init_schema, save_address, record_permission, suppress, save_draft, campaign_preview
 
 
-def open_mailhunt(parent, company='', source=''):
+def open_mailhunt(parent, company='', source='', phone_number=''):
     existing = getattr(parent, "_mailhunt_window", None)
     if existing is not None and existing.winfo_exists():
         existing.lift()
         existing.focus_force()
-        if company or source:
-            existing.load_company(company, source)
+        if company or source or phone_number:
+            existing.load_company(company, source, phone_number)
         return
     win = ctk.CTkToplevel(parent)
     parent._mailhunt_window = win
@@ -48,7 +48,7 @@ def open_mailhunt(parent, company='', source=''):
     win.mailhunt_tabs=tabs
     tabs.pack(fill="both",expand=True,padx=20,pady=(0,16))
     panes={}
-    for name in ("Контакти","Кампанії","Статистика","Налаштування"):
+    for name in ("Контакти","Кампанії","Шаблони","Підписки","Статистика","Налаштування"):
         tabs.add(name)
         pane=ctk.CTkScrollableFrame(tabs.tab(name))
         pane.pack(fill="both",expand=True,padx=8,pady=8)
@@ -64,6 +64,8 @@ def open_mailhunt(parent, company='', source=''):
 
     from .mailhunt_gmail_ui import build_gmail_settings
     build_gmail_settings(win,panel)
+    from .mailhunt_optout_ui import build_optout
+    build_optout(win,panel)
 
     provider = ctk.CTkFrame(panel)
     provider.pack(fill="x", pady=12)
@@ -171,6 +173,7 @@ def open_mailhunt(parent, company='', source=''):
     email = entry("Email одержувача")
     company_name, source_url = company, source
     company = entry("Компанія")
+    contact_phone = entry("Телефон компанії для звірки CRM")
     source = entry("Джерело контакту (URL або запис CRM)")
     evidence = entry("Підтвердження дозволу (дата, запит або запис CRM)")
     choices = {"Не підтверджено": "", "Запит на матеріали": "requested_reply", "Згода на маркетинг": "marketing_opt_in"}
@@ -185,25 +188,37 @@ def open_mailhunt(parent, company='', source=''):
         widget.delete(0, "end")
         widget.insert(0, value)
 
-    def load_company(name, url, confirm=True):
-        if confirm and any((email.get(), company.get(), source.get(), evidence.get(),
+    selected_template=[None]
+    from .mailhunt_templates import init_templates,link_draft
+    def load_company(name, url, phone_value='', confirm=True):
+        if confirm and any((email.get(), company.get(), contact_phone.get(), source.get(), evidence.get(),
                             subject.get(), body.get("1.0", "end-1c").strip())):
             if not messagebox.askyesno("MailHunt", "Замінити поточну незбережену форму?",
                                        parent=win):
                 return
-        for widget, value in ((email, ""), (company, name), (source, url),
+        for widget, value in ((email, ""), (company, name), (contact_phone, phone_value), (source, url),
                               (evidence, ""), (subject, "")):
             replace_entry(widget, value)
+        selected_template[0]=None
         permission.set("Не підтверджено")
         body.delete("1.0", "end")
 
-    win.load_company = lambda name,url: (tabs.set("Контакти"), load_company(name,url))
-    load_company(company_name, source_url, confirm=False)
-    if company_name or source_url:
+    win.load_company = lambda name,url,number="": (tabs.set("Контакти"), load_company(name,url,number))
+    load_company(company_name, source_url, phone_number, confirm=False)
+    if company_name or source_url or phone_number:
         tabs.set("Контакти")
 
     def apply_template(name):
-        title, text = TEMPLATES[name]
+        from .mailhunt_templates import templates
+        with closing(connect_db()) as con:
+            with con:
+                init_templates(con)
+                row=next((r for r in templates(con) if r["name"]==name),None)
+        if not row:
+            messagebox.showinfo("MailHunt","Виберіть актуальний шаблон у вкладці Шаблони",parent=win)
+            return
+        selected_template[0]=row["id"]
+        title, text = row["subject"],row["body"]
         subject.delete(0, "end")
         subject.insert(0, title)
         body.delete("1.0", "end")
@@ -237,6 +252,12 @@ def open_mailhunt(parent, company='', source=''):
         if not row:
             refresh()
             return
+        with closing(connect_db()) as con:
+            with con:
+                init_templates(con)
+                link=con.execute("SELECT template_id FROM mh_draft_templates WHERE draft_id=?",(draft_id,)).fetchone()
+        selected_template[0]=link[0] if link else None
+        replace_entry(contact_phone, "")
         for widget, value in ((email, row[0]), (subject, row[1]), (company, row[3] or ""),
                               (source, row[4] or ""), (evidence, row[6] or "")):
             replace_entry(widget, value)
@@ -256,7 +277,9 @@ def open_mailhunt(parent, company='', source=''):
                     elif kind == "suppress":
                         suppress(con, address, evidence.get())
                     elif kind == "draft":
-                        save_draft(con, address, subject.get(), body.get("1.0", "end-1c"))
+                        init_templates(con)
+                        draft_id=save_draft(con, address, subject.get(), body.get("1.0", "end-1c"))
+                        link_draft(con,draft_id,selected_template[0])
             refresh()
             messagebox.showinfo("MailHunt", "Збережено локально. Лист не відправлено.", parent=win)
         except Exception as exc:
@@ -272,6 +295,19 @@ def open_mailhunt(parent, company='', source=''):
     ctk.CTkButton(panel, text="Відкрити чернетку", command=restore_draft).pack(anchor="w", pady=8)
     from .mailhunt_gmail_ui import build_gmail_draft_send
     build_gmail_draft_send(win,panel,lambda: draft_rows.get(history.get()))
+    from .mailhunt_crm_identity_ui import build_identity
+    build_identity(win,panel,email.get,contact_phone.get)
+    from .mailhunt_templates_ui import build_templates,build_feedback
+    def use_saved_template(row):
+        if (subject.get() or body.get("1.0","end-1c").strip()) and not messagebox.askyesno("MailHunt","Замінити текст листа?",parent=win):
+            return
+        selected_template[0]=row["id"]
+        replace_entry(subject,row["subject"])
+        body.delete("1.0","end")
+        body.insert("1.0",row["body"])
+        tabs.set("Контакти")
+    build_templates(win,panes["Шаблони"],use_saved_template)
+    build_feedback(win,panes["Підписки"])
     panel=panes["Кампанії"]
     ctk.CTkLabel(panel, text="Аудиторія кампанії · попередній перегляд",
                  font=("Segoe UI", 18, "bold")).pack(anchor="w", pady=(15, 2))
