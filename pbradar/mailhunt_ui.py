@@ -140,6 +140,9 @@ def open_mailhunt(parent, company='', source=''):
     forget_btn = ctk.CTkButton(provider, text="Видалити збережений ключ", command=forget_key)
     forget_btn.pack(anchor="w", padx=12, pady=(0, 10))
 
+    from .mailhunt_test_ui import build_self_test
+    build_self_test(win, panel)
+
     email = entry("Email одержувача")
     company_name, source_url = company, source
     company = entry("Компанія")
