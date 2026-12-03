@@ -175,6 +175,24 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
     company = entry("Компанія")
     contact_phone = entry("Телефон компанії для звірки CRM")
     source = entry("Джерело контакту (URL або запис CRM)")
+    from .mailhunt_contact_research import public_source,company_search_url
+    import webbrowser
+    def open_public_source():
+        url=public_source(source.get())
+        if url:
+            webbrowser.open(url)
+        else:
+            messagebox.showinfo("MailHunt","Вкажіть публічний URL джерела без параметрів або відкрийте пошук компанії.",parent=win)
+    def find_company_site():
+        try:
+            webbrowser.open(company_search_url(company.get()))
+        except ValueError as exc:
+            messagebox.showinfo("MailHunt",str(exc),parent=win)
+    research=ctk.CTkFrame(panel,fg_color="transparent")
+    research.pack(fill="x",pady=5)
+    ctk.CTkButton(research,text="Відкрити джерело",command=open_public_source).pack(side="left",padx=3)
+    ctk.CTkButton(research,text="Знайти сайт компанії",command=find_company_site).pack(side="left",padx=3)
+    ctk.CTkLabel(panel,text="Перевірте корпоративну адресу у відкритому джерелі та внесіть її вручну. Це не підтверджує згоду на розсилку.",wraplength=700).pack(anchor="w")
     evidence = entry("Підтвердження дозволу (дата, запит або запис CRM)")
     choices = {"Не підтверджено": "", "Запит на матеріали": "requested_reply", "Згода на маркетинг": "marketing_opt_in"}
     permission = ctk.CTkOptionMenu(panel, values=list(choices))
