@@ -62,3 +62,13 @@ class GmailTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.send()
         self.session.post.assert_not_called()
+
+
+    def test_setup_error_does_not_expose_secrets(self):
+        from pbradar.mailhunt_gmail import setup_error,GmailSetupError
+        error=ValueError("secret access_token=abc")
+        self.assertNotIn("abc",setup_error("OAuth JSON",error))
+        self.assertIn("ValueError",setup_error("OAuth JSON",error))
+        self.assertEqual(setup_error("Підключення",GmailSetupError("Безпечна помилка")),"Безпечна помилка")
+        error.error="access_denied"
+        self.assertIn("Test users",setup_error("Авторизація Google",error))
