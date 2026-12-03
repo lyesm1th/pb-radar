@@ -17,13 +17,13 @@ from .mailhunt_brevo import BrevoClient, BrevoError
 from .mailhunt import TEMPLATES, init_schema, save_address, record_permission, suppress, save_draft, campaign_preview
 
 
-def open_mailhunt(parent, company='', source=''):
+def open_mailhunt(parent, company='', source='', phone_number=''):
     existing = getattr(parent, "_mailhunt_window", None)
     if existing is not None and existing.winfo_exists():
         existing.lift()
         existing.focus_force()
-        if company or source:
-            existing.load_company(company, source)
+        if company or source or phone_number:
+            existing.load_company(company, source, phone_number)
         return
     win = ctk.CTkToplevel(parent)
     parent._mailhunt_window = win
@@ -171,6 +171,7 @@ def open_mailhunt(parent, company='', source=''):
     email = entry("Email одержувача")
     company_name, source_url = company, source
     company = entry("Компанія")
+    contact_phone = entry("Телефон компанії для звірки CRM")
     source = entry("Джерело контакту (URL або запис CRM)")
     evidence = entry("Підтвердження дозволу (дата, запит або запис CRM)")
     choices = {"Не підтверджено": "", "Запит на матеріали": "requested_reply", "Згода на маркетинг": "marketing_opt_in"}
@@ -185,21 +186,21 @@ def open_mailhunt(parent, company='', source=''):
         widget.delete(0, "end")
         widget.insert(0, value)
 
-    def load_company(name, url, confirm=True):
-        if confirm and any((email.get(), company.get(), source.get(), evidence.get(),
+    def load_company(name, url, phone_value='', confirm=True):
+        if confirm and any((email.get(), company.get(), contact_phone.get(), source.get(), evidence.get(),
                             subject.get(), body.get("1.0", "end-1c").strip())):
             if not messagebox.askyesno("MailHunt", "Замінити поточну незбережену форму?",
                                        parent=win):
                 return
-        for widget, value in ((email, ""), (company, name), (source, url),
+        for widget, value in ((email, ""), (company, name), (contact_phone, phone_value), (source, url),
                               (evidence, ""), (subject, "")):
             replace_entry(widget, value)
         permission.set("Не підтверджено")
         body.delete("1.0", "end")
 
-    win.load_company = lambda name,url: (tabs.set("Контакти"), load_company(name,url))
-    load_company(company_name, source_url, confirm=False)
-    if company_name or source_url:
+    win.load_company = lambda name,url,number="": (tabs.set("Контакти"), load_company(name,url,number))
+    load_company(company_name, source_url, phone_number, confirm=False)
+    if company_name or source_url or phone_number:
         tabs.set("Контакти")
 
     def apply_template(name):
@@ -237,6 +238,7 @@ def open_mailhunt(parent, company='', source=''):
         if not row:
             refresh()
             return
+        replace_entry(contact_phone, "")
         for widget, value in ((email, row[0]), (subject, row[1]), (company, row[3] or ""),
                               (source, row[4] or ""), (evidence, row[6] or "")):
             replace_entry(widget, value)
@@ -272,6 +274,8 @@ def open_mailhunt(parent, company='', source=''):
     ctk.CTkButton(panel, text="Відкрити чернетку", command=restore_draft).pack(anchor="w", pady=8)
     from .mailhunt_gmail_ui import build_gmail_draft_send
     build_gmail_draft_send(win,panel,lambda: draft_rows.get(history.get()))
+    from .mailhunt_crm_identity_ui import build_identity
+    build_identity(win,panel,email.get,contact_phone.get)
     panel=panes["Кампанії"]
     ctk.CTkLabel(panel, text="Аудиторія кампанії · попередній перегляд",
                  font=("Segoe UI", 18, "bold")).pack(anchor="w", pady=(15, 2))
