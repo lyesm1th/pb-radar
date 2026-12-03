@@ -105,3 +105,4 @@ def build_feedback(win,panel):
     ctk.CTkButton(panel,text="Зафіксувати відмову",command=block).pack(anchor="w",pady=5)
     ctk.CTkButton(panel,text="Оновити статуси",command=refresh).pack(anchor="w",pady=5)
     refresh()
+    return refresh

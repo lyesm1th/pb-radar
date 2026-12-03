@@ -48,7 +48,7 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
     win.mailhunt_tabs=tabs
     tabs.pack(fill="both",expand=True,padx=20,pady=(0,16))
     panes={}
-    for name in ("Контакти","Клієнти Bitrix24","Кампанії","Шаблони","Підписки","Статистика","Налаштування"):
+    for name in ("Контакти","Клієнти Bitrix24","У роботі","Кампанії","Шаблони","Підписки","Статистика","Налаштування"):
         tabs.add(name)
         pane=ctk.CTkScrollableFrame(tabs.tab(name))
         pane.pack(fill="both",expand=True,padx=8,pady=8)
@@ -175,6 +175,24 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
     company = entry("Компанія")
     contact_phone = entry("Телефон компанії для звірки CRM")
     source = entry("Джерело контакту (URL або запис CRM)")
+    from .mailhunt_contact_research import public_source,company_search_url
+    import webbrowser
+    def open_public_source():
+        url=public_source(source.get())
+        if url:
+            webbrowser.open(url)
+        else:
+            messagebox.showinfo("MailHunt","Вкажіть публічний URL джерела без параметрів або відкрийте пошук компанії.",parent=win)
+    def find_company_site():
+        try:
+            webbrowser.open(company_search_url(company.get()))
+        except ValueError as exc:
+            messagebox.showinfo("MailHunt",str(exc),parent=win)
+    research=ctk.CTkFrame(panel,fg_color="transparent")
+    research.pack(fill="x",pady=5)
+    ctk.CTkButton(research,text="Відкрити джерело",command=open_public_source).pack(side="left",padx=3)
+    ctk.CTkButton(research,text="Знайти сайт компанії",command=find_company_site).pack(side="left",padx=3)
+    ctk.CTkLabel(panel,text="Перевірте корпоративну адресу у відкритому джерелі та внесіть її вручну. Це не підтверджує згоду на розсилку.",wraplength=700).pack(anchor="w")
     evidence = entry("Підтвердження дозволу (дата, запит або запис CRM)")
     choices = {"Не підтверджено": "", "Запит на матеріали": "requested_reply", "Згода на маркетинг": "marketing_opt_in"}
     permission = ctk.CTkOptionMenu(panel, values=list(choices))
@@ -308,7 +326,9 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
         body.insert("1.0",row["body"])
         tabs.set("Контакти")
     build_templates(win,panes["Шаблони"],use_saved_template)
-    build_feedback(win,panes["Підписки"])
+    refresh_feedback=build_feedback(win,panes["Підписки"])
+    from .mailhunt_replies_ui import build_replies
+    build_replies(win,panes["Підписки"])
     from .mailhunt_crm_clients_ui import build_crm_clients
     def use_crm_contact(row):
         from .core import parse_ua_phones
@@ -318,6 +338,8 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
         replace_entry(email,row["email"])
         tabs.set("Контакти")
     build_crm_clients(win,panes["Клієнти Bitrix24"],use_crm_contact)
+    from .mailhunt_workflow_ui import build_workflow
+    refresh_workflow=build_workflow(win,panes["У роботі"])
     panel=panes["Кампанії"]
     ctk.CTkLabel(panel, text="Аудиторія кампанії · попередній перегляд",
                  font=("Segoe UI", 18, "bold")).pack(anchor="w", pady=(15, 2))
@@ -670,7 +692,11 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
             raise ValueError("Виберіть кампанію у списку")
         return cid
     ctk.CTkButton(stats,text="Оновити список кампаній",command=refresh_stats).pack(anchor="w",pady=5)
-    tabs.configure(command=lambda: refresh_stats() if tabs.get()=="Статистика" else None)
+    def refresh_active_tab():
+        callbacks={"Статистика":refresh_stats,"Підписки":refresh_feedback,"У роботі":refresh_workflow}
+        callback=callbacks.get(tabs.get())
+        if callback: callback()
+    tabs.configure(command=refresh_active_tab)
 
     from .mailhunt_marketing_ui import build_marketing_export
     build_marketing_export(win, panel, selected_campaign, panes["Статистика"], selected_stats_campaign)

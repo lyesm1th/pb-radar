@@ -611,8 +611,7 @@ def save_work_result(con: sqlite3.Connection, phone: str, status: str,
         selected = crm_details["crm_selected_lead"]
         if selected and (not selected.isdigit() or int(selected) <= 0 or not crm_details["crm_selected_portal"]):
             raise ValueError("Некоректний вибір ліда CRM")
-        if crm_details["crm_stage"] and not selected:
-            raise ValueError("Спочатку оберіть існуючий лід CRM")
+        # Stage can be drafted before telephony creates or links a lead.
     item = con.execute("SELECT in_work FROM work_items WHERE phone=?", (phone,)).fetchone()
     if not item or not item["in_work"]:
         raise ValueError("Контакт не перебуває в роботі")

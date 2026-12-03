@@ -221,6 +221,16 @@ def choose_lead(result, preferred=""):
     return None
 
 
+def default_lead_title(company, draft="", existing=""):
+    """Keep explicit drafts and meaningful CRM titles; replace blank/telephony defaults."""
+    if str(draft or "").strip():
+        return str(draft).strip()
+    title = str(existing or "").strip()
+    if title and not re.match(r"^(вхідний|вихідний|incoming|outgoing) (дзвінок|call)(\s|$|:)", title, re.I):
+        return title
+    return str(company or "").strip()
+
+
 def draft_fields(values, original):
     return {key: value if value.strip() != original.get(key, "").strip() else ""
             for key, value in values.items()}
@@ -265,7 +275,7 @@ def proposal(api, row, manager, allow_create=False):
     if invalid(row):
         return {"action": "skip", "reason": "Невалідний / не контактувати; CRM без змін"}
     if row["status"] == "Не опрацьований" and not row.get("contact_result") and not (
-            row.get("crm_selected_lead") and explicit_fields(row)):
+            explicit_fields(row) or row.get("crm_target_manager")):
         return {"action": "skip", "reason": "Немає результату контакту або змінених полів CRM"}
     ids = api.duplicates(row["phone"], "LEAD")
     selected = str(row.get("crm_selected_lead") or "")
@@ -277,6 +287,8 @@ def proposal(api, row, manager, allow_create=False):
     elif len(ids) > 1:
         return {"action": "skip", "reason": "Кілька лідів з номером: оберіть потрібну картку"}
     if not ids:
+        if row.get("crm_stage") and row["crm_stage"] not in lead_stages(api):
+            return {"action":"skip","reason":"Обрана стадія CRM більше недоступна"}
         if api.duplicates(row["phone"], "CONTACT") or api.duplicates(row["phone"], "COMPANY"):
             return {"action": "skip", "reason": "Є контакт/компанія CRM; потрібна ручна прив'язка"}
         return {"action": "create", "reason": "Створити новий лід"} if allow_create else {
