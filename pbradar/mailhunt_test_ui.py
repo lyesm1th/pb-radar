@@ -3,7 +3,7 @@ from contextlib import closing
 import queue
 import threading
 from tkinter import messagebox
-import customtkinter as ctk
+from . import mailhunt_theme as ctk
 
 from .core import connect_db, read_setting
 from .mailhunt_brevo import BrevoClient, BrevoError
