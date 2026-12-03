@@ -1,6 +1,7 @@
 """Remote opt-out lookup. No mail delivery or subscriber acquisition."""
 from urllib.parse import urlsplit
 import requests
+import re
 from .mailhunt import normalize_email,suppress
 
 
@@ -36,11 +37,23 @@ class OptoutClient:
         except Exception:
             raise OptoutUnavailable("Не вдалося перевірити відписку") from None
 
+    def unsubscribe_url(self,email):
+        try:
+            response=self.session.post(self.url+"/api/token",json={"email":normalize_email(email)},
+                headers={"Authorization":"Bearer "+self.token},timeout=10,allow_redirects=False)
+            if response.status_code!=200: raise ValueError()
+            token=response.json().get("token")
+            if not isinstance(token,str) or not re.fullmatch(r"[a-f0-9]{64}",token): raise ValueError()
+            return self.url+"/u/"+token
+        except Exception:
+            raise OptoutUnavailable("Не вдалося отримати посилання відписки") from None
+
 
 def sync_one(con,client,email):
     email=normalize_email(email)
     if client.blocked(email):
-        suppress(con,email,"Відмова через HTTPS")
+        if not con.execute("SELECT 1 FROM mh_suppression WHERE email=?",(email,)).fetchone():
+            suppress(con,email,"Відмова через HTTPS")
         return True
     # A remote false never clears a previous local opt-out.
     return bool(con.execute("SELECT 1 FROM mh_suppression WHERE email=?",(email,)).fetchone())
