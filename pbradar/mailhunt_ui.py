@@ -48,7 +48,7 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
     win.mailhunt_tabs=tabs
     tabs.pack(fill="both",expand=True,padx=20,pady=(0,16))
     panes={}
-    for name in ("Контакти","Кампанії","Шаблони","Підписки","Статистика","Налаштування"):
+    for name in ("Контакти","Клієнти Bitrix24","Кампанії","Шаблони","Підписки","Статистика","Налаштування"):
         tabs.add(name)
         pane=ctk.CTkScrollableFrame(tabs.tab(name))
         pane.pack(fill="both",expand=True,padx=8,pady=8)
@@ -195,13 +195,14 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
                             subject.get(), body.get("1.0", "end-1c").strip())):
             if not messagebox.askyesno("MailHunt", "Замінити поточну незбережену форму?",
                                        parent=win):
-                return
+                return False
         for widget, value in ((email, ""), (company, name), (contact_phone, phone_value), (source, url),
                               (evidence, ""), (subject, "")):
             replace_entry(widget, value)
         selected_template[0]=None
         permission.set("Не підтверджено")
         body.delete("1.0", "end")
+        return True
 
     win.load_company = lambda name,url,number="": (tabs.set("Контакти"), load_company(name,url,number))
     load_company(company_name, source_url, phone_number, confirm=False)
@@ -308,6 +309,15 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
         tabs.set("Контакти")
     build_templates(win,panes["Шаблони"],use_saved_template)
     build_feedback(win,panes["Підписки"])
+    from .mailhunt_crm_clients_ui import build_crm_clients
+    def use_crm_contact(row):
+        from .core import parse_ua_phones
+        phones=parse_ua_phones(" ".join(row["phones"]))
+        if not load_company(row["company"] or row["person"] or row["title"], f\'Bitrix24 {row["kind"]} #{row["entity_id"]}\', phones[0] if phones else ""):
+            return
+        replace_entry(email,row["email"])
+        tabs.set("Контакти")
+    build_crm_clients(win,panes["Клієнти Bitrix24"],use_crm_contact)
     panel=panes["Кампанії"]
     ctk.CTkLabel(panel, text="Аудиторія кампанії · попередній перегляд",
                  font=("Segoe UI", 18, "bold")).pack(anchor="w", pady=(15, 2))
