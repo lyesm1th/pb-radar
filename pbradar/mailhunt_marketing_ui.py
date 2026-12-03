@@ -10,6 +10,8 @@ from .mailhunt import init_schema
 from .mailhunt_campaigns import init_campaigns,get_campaign
 from .mailhunt_secrets import SETTING,unseal_key
 from .mailhunt_brevo import BrevoClient
+from .mailhunt_activation import init_activation, approved_addresses, schedule_campaign
+from .mailhunt_testlog import init_testlog
 from .mailhunt_marketing import (marketing_payload,init_exports,reserve_export,finish_export,create_remote_draft,campaign_report)
 
 
@@ -92,7 +94,10 @@ def build_marketing_export(win,panel,selected_campaign):
             cid = selected_campaign()
             with closing(connect_db()) as con:
                 init_exports(con)
-                row = con.execute("SELECT remote_id FROM mh_marketing_exports WHERE campaign_id=? AND status='created' ORDER BY id DESC LIMIT 1",(cid,)).fetchone()
+                init_activation(con)
+                row = con.execute("SELECT remote_id FROM mh_activations WHERE campaign_id=? AND status='accepted'",(cid,)).fetchone()
+                if not row:
+                    row = con.execute("SELECT remote_id FROM mh_marketing_exports WHERE campaign_id=? AND status='created' ORDER BY id DESC LIMIT 1",(cid,)).fetchone()
                 encrypted = read_setting(con,SETTING,"")
             if not row or not encrypted:
                 raise ValueError("Потрібні збережений ключ і чернетка Brevo")
@@ -136,3 +141,69 @@ def build_marketing_export(win,panel,selected_campaign):
     button = ctk.CTkButton(frame,text="Створити чернетку у Brevo",command=export)
     button.pack(anchor="w",padx=12,pady=5)
     ctk.CTkButton(frame,text="Історія експорту",command=history).pack(anchor="w",padx=12,pady=5)
+
+    list_entry=ctk.CTkEntry(frame,placeholder_text="ID окремого підтвердженого списку Brevo")
+    list_entry.pack(fill="x",padx=12,pady=5)
+    ctk.CTkLabel(frame,text="Планування лише після доставленого тесту. Список Brevo має точно збігатися з аудиторією і не змінюватися після запуску.",wraplength=700).pack(anchor="w",padx=12)
+    activation_results=queue.Queue()
+
+    def activate():
+        try:
+            cid=selected_campaign()
+            list_id=int(list_entry.get())
+            from_addr,reply_addr,org=sender.get(),reply.get(),organization.get()
+            with closing(connect_db()) as con:
+                init_schema(con)
+                init_campaigns(con)
+                item=get_campaign(con,cid)
+                audience=approved_addresses(con,cid)
+                encrypted=read_setting(con,SETTING,"")
+            if not encrypted:
+                raise ValueError("Спочатку підключіть Brevo")
+            if not item["scheduled_utc"]:
+                raise ValueError("Спочатку збережіть час кампанії")
+            if not audience:
+                raise ValueError("Немає підтвердженої аудиторії")
+            marketing_payload(item,from_addr,reply_addr,org)
+        except Exception as exc:
+            messagebox.showerror("MailHunt",str(exc),parent=win)
+            return
+        if not messagebox.askyesno("MailHunt",
+            f"Запланувати реальне відправлення {len(audience)} одержувачам зі списку Brevo #{list_id}?\n"
+            f"Кампанія: {item['name']}\nТема: {item['subject']}\nЧас UTC: {item['scheduled_utc']}\n"
+            "Підтвердіть згоду всіх адресатів, дозвіл на використання даних у Brevo, правильність відправника і те, що список не змінюватиметься. Brevo виконуватиме розклад.",
+            parent=win):
+            return
+        activation_btn.configure(state="disabled")
+
+        def work():
+            try:
+                with closing(BrevoClient(unseal_key(encrypted))) as api, closing(connect_db()) as con:
+                    init_schema(con)
+                    init_campaigns(con)
+                    init_testlog(con)
+                    init_activation(con)
+                    remote=schedule_campaign(con,cid,api,list_id,from_addr,reply_addr,org,item,audience)
+                activation_results.put(("ok",f"Brevo прийняв кампанію #{remote}. Перевірте статус розкладу у Brevo."))
+            except Exception as exc:
+                activation_results.put(("error",str(exc)))
+
+        def poll():
+            try:
+                kind,msg=activation_results.get_nowait()
+            except queue.Empty:
+                win.after(150,poll)
+                return
+            activation_btn.configure(state="normal")
+            status.configure(text=msg)
+            if kind=="ok":
+                messagebox.showinfo("MailHunt",msg,parent=win)
+            else:
+                messagebox.showerror("MailHunt",msg,parent=win)
+
+        threading.Thread(target=work,daemon=True).start()
+        win.after(150,poll)
+
+    activation_btn=ctk.CTkButton(frame,text="Запланувати погоджену кампанію в Brevo",command=activate)
+    activation_btn.pack(anchor="w",padx=12,pady=5)
+
