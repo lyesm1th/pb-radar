@@ -22,7 +22,8 @@ class MailHuntUISmoke(unittest.TestCase):
                      patch("pbradar.mailhunt_marketing_ui.connect_db",lambda:connect_db(path)), \
                      patch("pbradar.mailhunt_gmail_ui.connect_db",lambda:connect_db(path)), \
                      patch("pbradar.mailhunt_crm_identity_ui.connect_db",lambda:connect_db(path)), \
-                     patch("pbradar.mailhunt_templates_ui.connect_db",lambda:connect_db(path)):
+                     patch("pbradar.mailhunt_templates_ui.connect_db",lambda:connect_db(path)), \
+                     patch("pbradar.mailhunt_optout_ui.connect_db",lambda:connect_db(path)):
                     open_mailhunt(root,company="Test company",source="https://example.com")
                     win=root._mailhunt_window
                     root.update_idletasks()
