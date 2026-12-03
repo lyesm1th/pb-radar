@@ -8,7 +8,7 @@ import customtkinter as ctk
 
 from .core import connect_db, read_setting, write_setting
 from .mailhunt_secrets import SETTING, seal_key, unseal_key
-from .mailhunt_import import import_rows, csv_rows, bitrix_rows
+from .mailhunt_import import import_rows, csv_rows, bitrix_rows, consent_csv_rows, import_consents
 from .mailhunt_queue import init_queue, merge_suppression, prepare_queue
 from .mailhunt_campaigns import (init_campaigns, save_campaign, campaign_status,
                                  get_campaign, save_details, preview_html, readiness)
@@ -341,6 +341,26 @@ def open_mailhunt(parent, company='', source=''):
         except Exception:
             messagebox.showerror("MailHunt", "Не вдалося зберегти імпорт.", parent=win)
 
+    def load_consents():
+        path = filedialog.askopenfilename(parent=win,filetypes=[("CSV","*.csv")])
+        if not path:
+            return
+        try:
+            with open(path,encoding="utf-8-sig",newline="") as stream:
+                records = list(consent_csv_rows(stream))
+            if not messagebox.askyesno("MailHunt",f"Імпортувати {len(records)} записів? Підтвердіть, що це справжні докази маркетингової згоди, отримані з дозволеного джерела, а не список публічних email.",parent=win):
+                return
+            with closing(connect_db()) as con:
+                init_schema(con)
+                with con:
+                    counts = import_consents(con,records)
+            preview_audience()
+            show_campaign()
+            messagebox.showinfo("MailHunt",f"Підтверджено: {counts['confirmed']} | Стоп-лист: {counts['blocked']} | Відсутні: {counts['missing']} | Некоректні: {counts['invalid']} | Дублі: {counts['duplicate']}",parent=win)
+        except Exception:
+            messagebox.showerror("MailHunt","Не вдалося імпортувати докази згоди. Потрібні колонки email, consent, evidence.",parent=win)
+
+    ctk.CTkButton(panel,text="Імпорт підтверджень згоди CSV",command=load_consents).pack(anchor="w",pady=5)
     ctk.CTkButton(panel, text="Імпорт CSV", command=import_csv).pack(anchor="w", pady=5)
     crm_btn = ctk.CTkButton(panel, text="Імпорт моїх контактів Bitrix24", command=import_crm)
     crm_btn.pack(anchor="w", pady=5)
