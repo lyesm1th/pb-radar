@@ -100,3 +100,25 @@ def create_remote_draft(api,payload):
         return remote_id
     except (requests.RequestException,ValueError,AttributeError):
         raise BrevoError("Результат створення чернетки невідомий. Не повторюйте автоматично.") from None
+
+
+def campaign_report(api,remote_id):
+    if type(remote_id) is not int or remote_id <= 0:
+        raise ValueError("Некоректний ID кампанії")
+    try:
+        response = api._session.get(BASE_URL+f"/emailCampaigns/{remote_id}",
+            params={"statistics":"globalStats","excludeHtmlContent":"true"},
+            headers={"api-key":api._key,"Accept":"application/json"},
+            timeout=(5,20),allow_redirects=False)
+        if response.status_code != 200:
+            raise BrevoError(f"Звіт недоступний (HTTP {response.status_code})")
+        data = response.json()
+        if data.get("id") != remote_id:
+            raise ValueError()
+        stats = data.get("statistics",{}).get("globalStats",{})
+        return {"status":str(data.get("status") or "unknown"),
+                **{key:stats.get(key) if type(stats.get(key)) in (int,float) else None
+                   for key in ("sent","delivered","uniqueViews","uniqueClicks","hardBounces",
+                               "softBounces","unsubscriptions","complaints")}}
+    except (requests.RequestException,ValueError,AttributeError,TypeError):
+        raise BrevoError("Не вдалося отримати підтверджений звіт Brevo") from None
