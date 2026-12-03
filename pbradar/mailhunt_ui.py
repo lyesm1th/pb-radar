@@ -9,6 +9,7 @@ import customtkinter as ctk
 from .core import connect_db, read_setting, write_setting
 from .mailhunt_secrets import SETTING, seal_key, unseal_key
 from .mailhunt_import import import_rows, csv_rows, bitrix_rows
+from .mailhunt_queue import init_queue, merge_suppression, prepare_queue
 from .mailhunt_campaigns import (init_campaigns, save_campaign, campaign_status,
                                  get_campaign, save_details, preview_html, readiness)
 from .bitrix_sync import Bitrix, unseal
@@ -482,6 +483,68 @@ def open_mailhunt(parent, company='', source=''):
                             ("Експортувати HTML-перегляд",export_preview),
                             ("Перевірити готовність",check_readiness)):
         ctk.CTkButton(panel,text=label,command=callback).pack(anchor="w",pady=5)
+
+    ctk.CTkLabel(panel,text="Контроль черги · симуляція",font=("Segoe UI",18,"bold")).pack(anchor="w",pady=(15,2))
+    sync_results = queue.Queue()
+    queue_info = ctk.CTkLabel(panel,text="Чергу не сформовано",wraplength=700)
+    queue_info.pack(anchor="w")
+
+    def dry_run():
+        try:
+            cid = selected_campaign()
+            with closing(connect_db()) as con:
+                init_schema(con)
+                init_campaigns(con)
+                init_queue(con)
+                with con:
+                    counts = prepare_queue(con,cid)
+            queue_info.configure(text=f"Симуляція: підготовлено {counts['prepared']} | виключено {counts['excluded']}. Надіслано 0.")
+        except Exception as exc:
+            messagebox.showerror("MailHunt",str(exc),parent=win)
+
+    def sync_blocks():
+        if not messagebox.askyesno("MailHunt","Зчитати стоп-листи Brevo та додати збіги до локального стоп-листа? Відписки не скасовуються.",parent=win):
+            return
+        sync_btn.configure(state="disabled")
+
+        def work():
+            try:
+                with closing(connect_db()) as con:
+                    encrypted = read_setting(con,SETTING,"")
+                if not encrypted:
+                    raise ValueError("Спочатку збережіть API-ключ Brevo.")
+                with closing(BrevoClient(unseal_key(encrypted))) as api:
+                    snapshot = api.suppression_snapshot()
+                with closing(connect_db()) as con:
+                    init_schema(con)
+                    init_queue(con)
+                    with con:
+                        count = merge_suppression(con,snapshot)
+                sync_results.put(("ok",count))
+            except Exception:
+                sync_results.put(("error","Стоп-лист не синхронізовано. Перевірте API-ключ та доступ Brevo."))
+
+        def poll():
+            try:
+                kind,data = sync_results.get_nowait()
+            except queue.Empty:
+                win.after(150,poll)
+                return
+            sync_btn.configure(state="normal")
+            if kind == "error":
+                messagebox.showerror("MailHunt",data,parent=win)
+            else:
+                preview_audience()
+                show_campaign()
+                queue_info.configure(text="Стоп-лист оновлено. Повторіть симуляцію черги.")
+                messagebox.showinfo("MailHunt",f"Нових блокувань локальних адрес: {data}",parent=win)
+
+        threading.Thread(target=work,daemon=True).start()
+        win.after(150,poll)
+
+    sync_btn = ctk.CTkButton(panel,text="Синхронізувати стоп-лист Brevo",command=sync_blocks)
+    sync_btn.pack(anchor="w",pady=5)
+    ctk.CTkButton(panel,text="Симуляція черги кампанії",command=dry_run).pack(anchor="w",pady=5)
 
     refresh_campaigns()
 
