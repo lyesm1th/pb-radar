@@ -48,7 +48,7 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
     win.mailhunt_tabs=tabs
     tabs.pack(fill="both",expand=True,padx=20,pady=(0,16))
     panes={}
-    for name in ("Контакти","Клієнти Bitrix24","Кампанії","Шаблони","Підписки","Статистика","Налаштування"):
+    for name in ("Контакти","Клієнти Bitrix24","У роботі","Кампанії","Шаблони","Підписки","Статистика","Налаштування"):
         tabs.add(name)
         pane=ctk.CTkScrollableFrame(tabs.tab(name))
         pane.pack(fill="both",expand=True,padx=8,pady=8)
@@ -318,6 +318,8 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
         replace_entry(email,row["email"])
         tabs.set("Контакти")
     build_crm_clients(win,panes["Клієнти Bitrix24"],use_crm_contact)
+    from .mailhunt_workflow_ui import build_workflow
+    build_workflow(win,panes["У роботі"])
     panel=panes["Кампанії"]
     ctk.CTkLabel(panel, text="Аудиторія кампанії · попередній перегляд",
                  font=("Segoe UI", 18, "bold")).pack(anchor="w", pady=(15, 2))
