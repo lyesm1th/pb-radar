@@ -12,6 +12,7 @@ from .mailhunt_secrets import SETTING,unseal_key
 from .mailhunt_brevo import BrevoClient
 from .mailhunt_activation import init_activation, approved_addresses, schedule_campaign
 from .mailhunt_testlog import init_testlog
+from .mailhunt_provider_lists import init_lists, stage_list, verify_staged_list
 from .mailhunt_marketing import (marketing_payload,init_exports,reserve_export,finish_export,create_remote_draft,campaign_report)
 
 
@@ -206,4 +207,71 @@ def build_marketing_export(win,panel,selected_campaign):
 
     activation_btn=ctk.CTkButton(frame,text="Запланувати погоджену кампанію в Brevo",command=activate)
     activation_btn.pack(anchor="w",padx=12,pady=5)
+
+    folder=ctk.CTkEntry(frame,placeholder_text="ID погодженої папки Brevo для списків")
+    folder.pack(fill="x",padx=12,pady=5)
+    list_results=queue.Queue()
+
+    def list_task(verify=False):
+        try:
+            cid=selected_campaign()
+            with closing(connect_db()) as con:
+                init_schema(con)
+                init_campaigns(con)
+                audience=approved_addresses(con,cid)
+                encrypted=read_setting(con,SETTING,"")
+            if not encrypted:
+                raise ValueError("Спочатку підключіть Brevo")
+            folder_id=int(folder.get()) if not verify else None
+            if not audience:
+                raise ValueError("Немає підтверджених адрес")
+        except Exception as exc:
+            messagebox.showerror("MailHunt",str(exc),parent=win)
+            return
+        if not verify and not messagebox.askyesno("MailHunt",
+            f"Передати {len(audience)} погоджених email у новий окремий список Brevo? Підтвердіть право компанії на передачу даних. Імпорт не запускає розсилку.",
+            parent=win):
+            return
+        for btn in (stage_btn,verify_btn,activation_btn):
+            btn.configure(state="disabled")
+
+        def work():
+            try:
+                with closing(BrevoClient(unseal_key(encrypted))) as api, closing(connect_db()) as con:
+                    init_schema(con)
+                    init_campaigns(con)
+                    init_lists(con)
+                    if verify:
+                        lid=verify_staged_list(con,api,cid)
+                        msg=f"Список #{lid} перевірено. Можна планувати після інших перевірок."
+                    else:
+                        lid,pid=stage_list(con,api,cid,folder_id,audience)
+                        msg=f"Імпорт прийнято: список #{lid}, процес #{pid}. Перевірте готовність."
+                list_results.put(("ok",lid,msg))
+            except Exception as exc:
+                list_results.put(("error",None,str(exc)))
+
+        def poll():
+            try:
+                kind,lid,msg=list_results.get_nowait()
+            except queue.Empty:
+                win.after(150,poll)
+                return
+            for btn in (stage_btn,verify_btn,activation_btn):
+                btn.configure(state="normal")
+            if kind=="ok":
+                list_entry.delete(0,"end")
+                list_entry.insert(0,str(lid))
+                messagebox.showinfo("MailHunt",msg,parent=win)
+            else:
+                messagebox.showerror("MailHunt",msg,parent=win)
+
+        threading.Thread(target=work,daemon=True).start()
+        win.after(150,poll)
+
+    stage_btn=ctk.CTkButton(frame,text="Створити погоджений список у Brevo",command=list_task)
+    stage_btn.pack(anchor="w",padx=12,pady=5)
+    verify_btn=ctk.CTkButton(frame,text="Перевірити готовність списку",command=lambda:list_task(True))
+    verify_btn.pack(anchor="w",padx=12,pady=5)
+
 
