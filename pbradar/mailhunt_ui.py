@@ -62,6 +62,9 @@ def open_mailhunt(parent, company='', source=''):
         e.pack(fill="x")
         return e
 
+    from .mailhunt_gmail_ui import build_gmail_settings
+    build_gmail_settings(win,panel)
+
     provider = ctk.CTkFrame(panel)
     provider.pack(fill="x", pady=12)
     ctk.CTkLabel(provider, text="Brevo · підключення", font=("Segoe UI", 18, "bold")).pack(anchor="w", padx=12, pady=8)
