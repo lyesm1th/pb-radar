@@ -35,7 +35,7 @@ def open_mailhunt(parent, company='', source=''):
     panel = ctk.CTkScrollableFrame(win)
     panel.pack(fill="both", expand=True, padx=18, pady=18)
     ctk.CTkLabel(panel, text="MailHunt", font=("Segoe UI", 26, "bold")).pack(anchor="w")
-    ctk.CTkLabel(panel, text="Локальні чернетки · Відправлення вимкнено", text_color="#f4bc65").pack(anchor="w")
+    ctk.CTkLabel(panel, text="Локальні чернетки · Brevo після перевірок", text_color="#f4bc65").pack(anchor="w")
 
     def entry(label):
         ctk.CTkLabel(panel, text=label).pack(anchor="w", pady=(8, 2))
@@ -121,7 +121,7 @@ def open_mailhunt(parent, company='', source=''):
         lines.extend(f"{x['email']} — {'активний' if x['active'] else 'неактивний'}" for x in data["senders"])
         if not data["senders"]:
             lines.append("Відправників ще немає")
-        lines.append("Доставлення вимкнено; автентифікацію домену потрібно перевірити окремо.")
+        lines.append("Перевірте автентифікацію домену та виконайте тест власної скриньки.")
         status.configure(text="\n".join(lines))
 
     check_btn = ctk.CTkButton(provider, text="Перевірити акаунт Brevo", command=check_brevo)
@@ -365,7 +365,7 @@ def open_mailhunt(parent, company='', source=''):
     crm_btn = ctk.CTkButton(panel, text="Імпорт моїх контактів Bitrix24", command=import_crm)
     crm_btn.pack(anchor="w", pady=5)
 
-    ctk.CTkLabel(panel, text="Плани кампаній · без відправлення",
+    ctk.CTkLabel(panel, text="Плани кампаній · локальний редактор",
                  font=("Segoe UI", 18, "bold")).pack(anchor="w", pady=(15, 2))
     campaign_name = entry("Назва кампанії (тема і текст беруться з редактора вище)")
     campaign_list = ctk.CTkOptionMenu(panel, values=["Кампаній ще немає"])
@@ -420,7 +420,7 @@ def open_mailhunt(parent, company='', source=''):
     cta_label = entry("Текст кнопки (необов’язково)")
     cta_url = entry("Посилання кнопки на wisniowski.pl.ua")
     scheduled = entry("Запланований час ISO 8601 (наприклад 2026-12-10T10:00+02:00)")
-    ctk.CTkLabel(panel, text="Розклад лише локальний. Автоматичного відправлення немає.",
+    ctk.CTkLabel(panel, text="Розклад зберігається локально; для виконання передайте погоджену кампанію Brevo.",
                  text_color="#f4bc65", wraplength=700).pack(anchor="w", pady=6)
 
     def selected_campaign():
@@ -464,7 +464,7 @@ def open_mailhunt(parent, company='', source=''):
             if selection:
                 campaign_list.set(selection)
             show_campaign()
-            messagebox.showinfo("MailHunt","Збережено. Відправлення вимкнено.",parent=win)
+            messagebox.showinfo("MailHunt","Збережено локально. Запит до Brevo не надіслано.",parent=win)
         except Exception as exc:
             messagebox.showerror("MailHunt",str(exc),parent=win)
 
