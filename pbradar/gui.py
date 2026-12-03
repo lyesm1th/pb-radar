@@ -38,6 +38,8 @@ from .new_sources import scan_new_sources
 from .national_import import import_nationwide_osm
 from .supplement import supplement, format_duration, stage_status
 from .sources import SOURCE_STYLES, group_source_label, source_label
+from .local_crm_email import local_email_index, emails_for, queue_known_addresses, queue_discovered_for_review
+from .business_email import scan_business_emails
 from .verification import verify_saved
 
 STATUSES = CONTACT_STATUSES
@@ -348,10 +350,11 @@ class App(ctk.CTk):
         self.button(explanation_line, "↻ Оновити список", self.update_list_filters,
                     "#24528a", width=135, height=27, side="right")
 
-        cols = ("mark", "source", "name", "category", "region", "ownership", "edrpou", "phone", "verification", "verified_owner", "line_state", "role", "activity", "checked_at", "status", "website")
+        self.button(explanation_line, "Пошук email", self.start_email_search, "#24528a", width=125, height=27, side="right")
+        cols = ("mark", "source", "name", "category", "region", "ownership", "edrpou", "phone", "verification", "verified_owner", "line_state", "role", "activity", "checked_at", "status", "website", "email")
         headers = ("✓", "Джерело", "Компанія", "Категорія", "Область", "Тип організації", "ЄДРПОУ", "Телефон", "Звірка", "Кому приписаний", "Стан лінії", "Призначення",
-                   "Активність", "Перевірено", "Статус", "Сайт / посилання")
-        widths = (45, 130, 200, 160, 125, 165, 100, 150, 175, 190, 170, 145, 150, 145, 155, 190)
+                   "Активність", "Перевірено", "Статус", "Сайт / посилання", "Email")
+        widths = (45, 130, 200, 160, 125, 165, 100, 150, 175, 190, 170, 145, 150, 145, 155, 190, 235)
         self.default_column_widths = dict(zip(cols, widths))
         table_box = tk.Frame(panel, bg=PANEL, highlightthickness=0)
         table_box.pack(fill="both", expand=True, padx=12)
@@ -876,6 +879,7 @@ class App(ctk.CTk):
                                      progress=lambda s: self.ui_event("message", s),
                                      refresh=lambda: self.ui_event("refresh", None))
             lun_text += f" Нові джерела: +{extra['new']} номерів, повторів {extra['duplicates']}."
+            if not self.cancel.is_set(): lun_text += self.scan_email_contacts(categories,regions)
             return (f"Каталоги: сторінок {found['pages']:,}, контактних записів "
                     f"{found['listed']:,}, нових унікальних номерів {found['new']:,}. "
                     + lun_text + " "
@@ -905,8 +909,29 @@ class App(ctk.CTk):
             catalogs=scan_catalogs({"Будівельні компанії","Архітектори"},target,
                          cancel=self.cancel,progress=msg,refresh=refresh,
                          max_pages_per_topic=1,append_only=True)
-            return summary+f"Каталоги: +{catalogs['new']} номерів, сторінок {catalogs['pages']}, недоступно/помилок {catalogs['unavailable']+catalogs['failed']}. Дані збережені."
+            email_summary=self.scan_email_contacts({"Забудовники","Будівельні компанії","Архітектори"},None) if not self.cancel.is_set() else ""
+            return summary+f"Каталоги: +{catalogs['new']} номерів, сторінок {catalogs['pages']}, недоступно/помилок {catalogs['unavailable']+catalogs['failed']}. Дані збережені."+email_summary
         self.run_task(work)
+
+    def scan_email_contacts(self,categories=None,regions=None):
+        with connect_db() as con:
+            rows=read_contacts(con,categories=categories,regions=regions)
+        reader=WebsiteReader()
+        try:
+            scanned,found=scan_business_emails(connect_db,reader,rows,self.cancel,lambda msg:self.ui_event("message",msg))
+        finally:
+            reader.session.close()
+        self.ui_event("refresh",None)
+        return f" Email: {scanned} сайтів, {found} адрес."
+
+    def start_email_search(self):
+        if self.working: return
+        categories={name for name,var in self.cat_vars.items() if var.get()}
+        regions={name for name,var in self.reg_vars.items() if var.get()}
+        if not categories or not regions:
+            messagebox.showinfo("Email","Виберіть напрямки та області.")
+            return
+        self.run_task(lambda:self.scan_email_contacts(categories,regions))
 
     def start_search(self):
         categories = {name for name, var in self.cat_vars.items() if var.get()}
@@ -974,8 +999,9 @@ class App(ctk.CTk):
                         self.ui_event("message", f"Перевірено {pos}/{len(leads)} компаній · "
                                       f"сайтів: {sites_scanned} · телефонів: {found} · нових: {new_count}")
             self.ui_event("refresh", None)
+            email_summary = self.scan_email_contacts(categories,regions)
             verification_summary = self.verify_after_source()
-            return (verification_summary
+            return (email_summary + " " + verification_summary
                     + f"Готово: перевірено {len(leads)} організацій і {sites_scanned} сайтів, "
                     f"додано {new_count} нових телефонів.")
 
@@ -993,7 +1019,8 @@ class App(ctk.CTk):
             r = scan_new_sources(categories, regions, cancel=self.cancel,
                                  progress=lambda s: self.ui_event("message", s),
                                  refresh=lambda: self.ui_event("refresh", None))
-            return (f"Нові джерела: кандидатів {r['candidates']}, нових номерів {r['new']}, "
+            email_summary=self.scan_email_contacts(categories,regions) if not self.cancel.is_set() else ""
+            return (email_summary+" "+f"Нові джерела: кандидатів {r['candidates']}, нових номерів {r['new']}, "
                     f"повторів {r['duplicates']}, без номера {r['no_phone']}, "
                     f"недоступних сторінок {r['unavailable']}.")
         self.run_task(work)
@@ -1021,6 +1048,9 @@ class App(ctk.CTk):
             region_rows = (category_rows if self.list_regions is None else
                            read_contacts(con, include_prozorro=self.show_prozorro.get(),
                                          categories=self.list_categories, regions=self.list_regions, cohort=cohort))
+            email_index = local_email_index(con)
+        for row in region_rows:
+            row["known_emails"] = emails_for(row,email_index)
         self.total_phone_count = len(all_rows)
         completed_count = sum(bool(row.get("in_work") and row.get("completed_at")) for row in all_rows)
         work_count = sum(bool(row["in_work"] and not row.get("completed_at")) for row in all_rows)
@@ -1071,7 +1101,8 @@ class App(ctk.CTk):
                               values=("", "● " + group_label, row["name"], row["category"], region_label,
                                       row["ownership"], row.get("edrpou", ""), label,
                                       f"Звірено {sum(bool(x.get('verified_at')) for x in entries)}/{len(entries)}",
-                                      "", "", "", row["activity"], "", "", visible_link(row)),
+                                      "", "", "", row["activity"], "", "", visible_link(row),
+                                      ", ".join(sorted({email for item in entries for email in item.get("known_emails", [])})) or "—"),
                               tags=(tag, "group", source_tag))
             for item in entries:
                 child_id = "contact:" + str(item["id"])
@@ -1112,7 +1143,7 @@ class App(ctk.CTk):
             row.get(k, "") for k in
             ("name", "category", "region", "ownership", "edrpou", "phone",
              "verification", "verified_owner", "line_state", "role", "activity", "checked_at", "status")) +
-            (visible_link(row),))
+            (visible_link(row), ", ".join(row.get("known_emails", [])) or "—"))
 
     def sync_status(self, _event=None):
         selected = self.table.selection()
@@ -1136,9 +1167,14 @@ class App(ctk.CTk):
         if row.get("is_group"):
             return
         with connect_db() as con:
-            set_work_selected(con, row["phone"], True, row["company_id"])
+            from .mailhunt import init_schema
+            init_schema(con)
+            with con:
+                set_work_selected(con, row["phone"], True, row["company_id"])
+                pending=queue_discovered_for_review(con,row)
+                queued=queue_known_addresses(con,emails_for(row,local_email_index(con)))
         self.refresh()
-        self.status_text.set(f"{row['phone']} → у вікні «Контакти в роботі».")
+        self.status_text.set(f"{row['phone']} → у вікні «Контакти в роботі». Email додано в MailHunt: {pending+queued}. Нові адреси очікують дозволу.")
         return "break"
 
     def change_status(self, _event=None):
