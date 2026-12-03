@@ -87,19 +87,19 @@ def init_activation(con):
     """)
 
 
-def schedule_campaign(con,campaign_id,api,list_id,sender,reply,organization,confirmed_count):
-    """Create one scheduled campaign after the user approved this exact count.
+def schedule_campaign(con,campaign_id,api,list_id,sender,reply,organization,confirmed_campaign,confirmed_audience):
+    """Create one scheduled campaign after the user approved this exact plan and audience.
     No automatic retry after a possibly accepted request.
     """
     if con.execute("SELECT 1 FROM mh_activations WHERE campaign_id=?",(campaign_id,)).fetchone():
         raise ValueError("Цей план уже передано або результат невідомий. Перевірте журнал Brevo")
     payload,audience=activation_payload(con,campaign_id,api,list_id,sender,reply,organization)
-    if len(audience)!=confirmed_count:
-        raise ValueError("Аудиторія змінилася після підтвердження")
+    if audience!=confirmed_audience or get_campaign(con,campaign_id)!=confirmed_campaign:
+        raise ValueError("План або аудиторія змінилися після підтвердження")
     fingerprint=hashlib.sha256(json.dumps(payload,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
     con.execute("BEGIN IMMEDIATE")
     try:
-        if approved_addresses(con,campaign_id)!=audience or get_campaign(con,campaign_id)["scheduled_utc"]!=payload["scheduledAt"]:
+        if approved_addresses(con,campaign_id)!=audience or get_campaign(con,campaign_id)!=confirmed_campaign:
             raise ValueError("План змінився. Підтвердьте повторно")
         con.execute("INSERT INTO mh_activations VALUES(?,?,'pending',NULL,?)",(campaign_id,fingerprint,now()))
         con.commit()
