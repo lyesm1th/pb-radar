@@ -10,7 +10,7 @@ from .mailhunt import init_schema
 from .mailhunt_campaigns import init_campaigns,get_campaign
 from .mailhunt_secrets import SETTING,unseal_key
 from .mailhunt_brevo import BrevoClient
-from .mailhunt_activation import init_activation, approved_addresses, schedule_campaign
+from .mailhunt_activation import init_activation, approved_addresses, schedule_campaign, cancel_campaign
 from .mailhunt_testlog import init_testlog
 from .mailhunt_provider_lists import init_lists, stage_list, verify_staged_list
 from .mailhunt_marketing import (marketing_payload,init_exports,reserve_export,finish_export,create_remote_draft,campaign_report)
@@ -96,7 +96,7 @@ def build_marketing_export(win,panel,selected_campaign):
             with closing(connect_db()) as con:
                 init_exports(con)
                 init_activation(con)
-                row = con.execute("SELECT remote_id FROM mh_activations WHERE campaign_id=? AND status='accepted'",(cid,)).fetchone()
+                row = con.execute("SELECT remote_id FROM mh_activations WHERE campaign_id=? AND status IN ('accepted','cancelled','cancel_unknown')",(cid,)).fetchone()
                 if not row:
                     row = con.execute("SELECT remote_id FROM mh_marketing_exports WHERE campaign_id=? AND status='created' ORDER BY id DESC LIMIT 1",(cid,)).fetchone()
                 encrypted = read_setting(con,SETTING,"")
@@ -273,5 +273,49 @@ def build_marketing_export(win,panel,selected_campaign):
     stage_btn.pack(anchor="w",padx=12,pady=5)
     verify_btn=ctk.CTkButton(frame,text="Перевірити готовність списку",command=lambda:list_task(True))
     verify_btn.pack(anchor="w",padx=12,pady=5)
+
+    cancel_results=queue.Queue()
+
+    def cancel_remote():
+        try:
+            cid=selected_campaign()
+            with closing(connect_db()) as con:
+                init_activation(con)
+                row=con.execute("SELECT remote_id,status FROM mh_activations WHERE campaign_id=?",(cid,)).fetchone()
+                encrypted=read_setting(con,SETTING,"")
+            if not row or not row[0] or not encrypted or row[1] not in ("accepted","cancel_unknown"):
+                raise ValueError("Немає кампанії, яку можна скасувати")
+        except Exception as exc:
+            messagebox.showerror("MailHunt",str(exc),parent=win)
+            return
+        if not messagebox.askyesno("MailHunt",f"Скасувати кампанію Brevo #{row[0]}? Уже доставлені листи відкликати неможливо.",parent=win):
+            return
+        cancel_btn.configure(state="disabled")
+
+        def work():
+            try:
+                with closing(BrevoClient(unseal_key(encrypted))) as api, closing(connect_db()) as con:
+                    init_activation(con)
+                    remote=cancel_campaign(con,api,cid)
+                cancel_results.put(("ok",f"Brevo підтвердив скасування #{remote}. Перевірте звіт."))
+            except Exception as exc:
+                cancel_results.put(("error",str(exc)))
+
+        def poll():
+            try:
+                kind,msg=cancel_results.get_nowait()
+            except queue.Empty:
+                win.after(150,poll)
+                return
+            cancel_btn.configure(state="normal")
+            status.configure(text=msg)
+            (messagebox.showinfo if kind=="ok" else messagebox.showerror)("MailHunt",msg,parent=win)
+
+        threading.Thread(target=work,daemon=True).start()
+        win.after(150,poll)
+
+    cancel_btn=ctk.CTkButton(frame,text="Скасувати кампанію Brevo",command=cancel_remote)
+    cancel_btn.pack(anchor="w",padx=12,pady=5)
+
 
 
