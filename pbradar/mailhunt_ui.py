@@ -327,6 +327,8 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
         tabs.set("Контакти")
     build_templates(win,panes["Шаблони"],use_saved_template)
     refresh_feedback=build_feedback(win,panes["Підписки"])
+    from .mailhunt_replies_ui import build_replies
+    build_replies(win,panes["Підписки"])
     from .mailhunt_crm_clients_ui import build_crm_clients
     def use_crm_contact(row):
         from .core import parse_ua_phones
