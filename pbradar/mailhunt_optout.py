@@ -57,3 +57,23 @@ def sync_one(con,client,email):
         return True
     # A remote false never clears a previous local opt-out.
     return bool(con.execute("SELECT 1 FROM mh_suppression WHERE email=?",(email,)).fetchone())
+
+
+def sync_known_subscribers(con,client,stop=None):
+    """Refresh previously opted-in or previously contacted addresses, not prospects.
+    Persist each confirmed opt-out even if the service later fails.
+    """
+    addresses=con.execute("""SELECT a.email FROM mh_addresses a
+        WHERE NOT EXISTS(SELECT 1 FROM mh_suppression s WHERE s.email=a.email)
+        AND ((a.basis='marketing_opt_in' AND length(trim(a.evidence))>0)
+             OR EXISTS(SELECT 1 FROM mh_gmail_individual g
+                       WHERE g.recipient=a.email COLLATE NOCASE))
+        ORDER BY a.email""").fetchall()
+    checked=blocked=0
+    for (email,) in addresses:
+        if stop is not None and stop.is_set():
+            return dict(checked=checked,blocked=blocked,complete=False)
+        with con:
+            blocked+=int(sync_one(con,client,email))
+        checked+=1
+    return dict(checked=checked,blocked=blocked,complete=True)
