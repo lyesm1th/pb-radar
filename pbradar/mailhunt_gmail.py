@@ -11,6 +11,7 @@ from .mailhunt import normalize_email, now
 SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email",
           "https://www.googleapis.com/auth/gmail.send"]
 SETTING = "mailhunt_gmail_oauth_dpapi_v1"
+SENDER_NAME = "POLSKI BRAMY"
 PREFIX = b"MailHunt:Gmail:v1\x00"
 
 
@@ -117,10 +118,10 @@ def send_self_test(con, credentials, expected, session=None):
         if account_email(credentials,session).casefold()!=expected.casefold():
             raise ValueError("Акаунт Gmail змінився")
         message=EmailMessage()
-        message["From"]=formataddr(("MailHunt",expected))
+        message["From"]=formataddr((SENDER_NAME,expected))
         message["To"]=expected
-        message["Subject"]="MailHunt: тест Gmail"
-        message.set_content("Тест підключення Gmail до MailHunt. Реклами немає.")
+        message["Subject"]="POLSKI BRAMY: тест поштового підключення"
+        message.set_content("Тест поштового підключення POLSKI BRAMY. Реклами немає.")
         raw=base64.urlsafe_b64encode(message.as_bytes()).decode()
         con.execute("BEGIN IMMEDIATE")
         try:
@@ -182,7 +183,7 @@ def send_requested_draft(con,credentials,expected,draft_id,reviewed,session=None
             if con.execute("SELECT 1 FROM mh_gmail_individual WHERE draft_id=?",(draft_id,)).fetchone():
                 raise ValueError("Ця чернетка вже передавалася. Перевірте Надіслані Gmail.")
             message=EmailMessage()
-            message["From"]=expected
+            message["From"]=formataddr((SENDER_NAME,expected))
             message["To"]=normalize_email(recipient)
             message["Subject"]=subject
             message.set_content(body)
