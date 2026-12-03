@@ -3,7 +3,7 @@ from contextlib import closing
 import queue
 import threading
 from tkinter import messagebox
-import customtkinter as ctk
+from . import mailhunt_theme as ctk
 
 from .core import connect_db,read_setting
 from .mailhunt import init_schema
@@ -16,7 +16,7 @@ from .mailhunt_provider_lists import init_lists, stage_list, verify_staged_list
 from .mailhunt_marketing import (marketing_payload,init_exports,reserve_export,finish_export,create_remote_draft,campaign_report)
 
 
-def build_marketing_export(win,panel,selected_campaign):
+def build_marketing_export(win,panel,selected_campaign,stats_panel=None,selected_stats_campaign=None):
     frame = ctk.CTkFrame(panel)
     frame.pack(fill="x",pady=12)
     ctk.CTkLabel(frame,text="Brevo · чернетка кампанії",font=("Segoe UI",18,"bold")).pack(anchor="w",padx=12,pady=8)
@@ -92,7 +92,7 @@ def build_marketing_export(win,panel,selected_campaign):
 
     def report():
         try:
-            cid = selected_campaign()
+            cid = (selected_stats_campaign or selected_campaign)()
             with closing(connect_db()) as con:
                 init_exports(con)
                 init_activation(con)
@@ -136,12 +136,12 @@ def build_marketing_export(win,panel,selected_campaign):
         win.after(150,poll)
 
     reports = queue.Queue()
-    report_button = ctk.CTkButton(frame,text="Статистика кампанії Brevo",command=report)
+    report_button = ctk.CTkButton(stats_panel if stats_panel is not None else frame,text="Статистика кампанії Brevo",command=report)
     report_button.pack(anchor="w",padx=12,pady=5)
 
     button = ctk.CTkButton(frame,text="Створити чернетку у Brevo",command=export)
     button.pack(anchor="w",padx=12,pady=5)
-    ctk.CTkButton(frame,text="Історія експорту",command=history).pack(anchor="w",padx=12,pady=5)
+    ctk.CTkButton(stats_panel if stats_panel is not None else frame,text="Історія експорту",command=history).pack(anchor="w",padx=12,pady=5)
 
     list_entry=ctk.CTkEntry(frame,placeholder_text="ID окремого підтвердженого списку Brevo")
     list_entry.pack(fill="x",padx=12,pady=5)
