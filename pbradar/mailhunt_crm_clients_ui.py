@@ -8,6 +8,8 @@ from . import mailhunt_theme as ctk
 from .core import connect_db,read_setting
 from .bitrix_sync import Bitrix,unseal,SyncError
 from .mailhunt_crm_clients import init_clients,collect_clients,save_snapshot,read_clients
+from .mailhunt import init_schema
+from .mailhunt_workflow import init_workflow,import_crm_contacts
 
 LABELS={"lead":"Лід","contact":"Контакт","company":"Компанія"}
 
@@ -82,7 +84,7 @@ def build_crm_clients(win,panel,on_open):
     results=queue.Queue()
     def sync():
         mine=scope.get()=="Мої записи"
-        if not messagebox.askyesno("MailHunt","Зчитати доступні CRM-картки та ознаки історії? Замінимо локальну копію цього порталу; CRM не змінюється.",parent=win): return
+        if not messagebox.askyesno("MailHunt","Зчитати доступні CRM-картки та ознаки історії? Оновимо локальну копію та групу CRM у поштовій базі без надання згоди. CRM не змінюється.",parent=win): return
         button.configure(state="disabled")
         state.configure(text="Зчитування Bitrix24…")
         def work():
@@ -96,9 +98,12 @@ def build_crm_clients(win,panel,on_open):
                 api=Bitrix(unseal(encrypted))
                 data=collect_clients(api,mine)
                 with closing(connect_db()) as con:
+                    init_schema(con)
                     with con:
                         init_clients(con)
+                        init_workflow(con)
                         save_snapshot(con,api.portal,data)
+                        import_crm_contacts(con,data)
                 results.put(("ok",len(data)))
             except (SyncError,ValueError,TypeError,AttributeError):
                 results.put(("error","Не вдалося повністю зчитати CRM. Попередню копію збережено. Перевірте права вебхука."))
