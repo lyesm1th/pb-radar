@@ -113,3 +113,23 @@ def save_draft(con, email, subject, body):
                       (email, subject.strip(), body.strip(), now()))
     con.execute("INSERT INTO mh_audit(email,action,created_at) VALUES(?,?,?)", (email, "draft_saved", now()))
     return cur.lastrowid
+
+
+def campaign_preview(con, company_contains=""):
+    """Read-only eligibility review; never send or enqueue anything."""
+    rows = con.execute("""SELECT a.email,a.company,a.basis,a.evidence,s.reason
+        FROM mh_addresses a LEFT JOIN mh_suppression s ON a.email=s.email
+        ORDER BY a.company COLLATE NOCASE,a.email COLLATE NOCASE""").fetchall()
+    result = {"eligible": [], "missing_permission": [], "suppressed": []}
+    needle = company_contains.strip().casefold()
+    for email, company, basis, evidence, reason in rows:
+        if needle and needle not in company.casefold():
+            continue
+        if reason is not None:
+            key = "suppressed"
+        elif basis == "marketing_opt_in" and evidence.strip():
+            key = "eligible"
+        else:
+            key = "missing_permission"
+        result[key].append((email, company))
+    return result
