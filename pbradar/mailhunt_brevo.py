@@ -1,7 +1,8 @@
-"""Read-only Brevo integration. No send or contact-upload endpoints."""
+"""Brevo diagnostics; fixed account-owner test message only, no marketing send."""
 from __future__ import annotations
 
 import requests
+from .mailhunt import normalize_email
 
 BASE_URL = "https://api.brevo.com/v3"
 
@@ -17,13 +18,13 @@ class BrevoClient:
             raise BrevoError("Введіть коректний API-ключ Brevo")
         self._session = session if session is not None else requests.Session()
 
-    def _get(self, path):
-        if path not in ("/account", "/senders"):
+    def _get(self, path, params=None):
+        if path not in ("/account", "/senders", "/senders/domains", "/smtp/statistics/events"):
             raise BrevoError("Недозволений API-запит")
         try:
             response = self._session.get(BASE_URL + path,
                 headers={"api-key": self._key, "Accept": "application/json"},
-                timeout=(5, 12), allow_redirects=False)
+                params=params, timeout=(5, 12), allow_redirects=False)
         except requests.RequestException:
             raise BrevoError("Не вдалося підключитися до Brevo. Перевірте мережу.") from None
         if response.status_code != 200:
@@ -54,6 +55,63 @@ class BrevoClient:
                          "active": s.get("active") is True}
                         for s in senders if isinstance(s, dict)]
         }
+
+    def domains(self):
+        data = self._get("/senders/domains")
+        rows = data.get("domains")
+        if not isinstance(rows, list):
+            raise BrevoError("Не вдалося перевірити домени")
+        return [{"domain": str(r.get("domain_name") or "").lower(),
+                 "verified": r.get("verified") is True,
+                 "authenticated": r.get("authenticated") is True}
+                for r in rows if isinstance(r, dict)]
+
+    def test_target(self, sender):
+        sender = normalize_email(sender)
+        account = self.inspect()
+        recipient = normalize_email(account["email"])
+        if not any(s["active"] and s["email"].casefold() == sender.casefold()
+                   for s in account["senders"]):
+            raise BrevoError("Відправник не активований у Brevo")
+        domain = sender.rsplit("@", 1)[1]
+        if not any(d["domain"] == domain and d["verified"] and d["authenticated"]
+                   for d in self.domains()):
+            raise BrevoError("Домен відправника не пройшов автентифікацію в Brevo")
+        return recipient
+
+    def send_self_test(self, sender, confirmed_recipient, operation_id):
+        """One fixed non-promotional message to the Brevo account email, never a lead."""
+        recipient = self.test_target(sender)
+        if recipient.casefold() != normalize_email(confirmed_recipient).casefold():
+            raise BrevoError("Адреса підтвердження не збігається з акаунтом Brevo")
+        payload = {"sender": {"email": normalize_email(sender)}, "to": [{"email": recipient}],
+                   "subject": "MailHunt: тест підключення",
+                   "htmlContent": "<html><body><p>Тест поштового підключення MailHunt. Реклами немає.</p></body></html>",
+                   "headers": {"IdempotencyKey": operation_id}}
+        try:
+            response = self._session.post(BASE_URL + "/smtp/email", json=payload,
+                headers={"api-key": self._key, "Accept": "application/json"},
+                timeout=(5,20), allow_redirects=False)
+        except requests.RequestException:
+            raise BrevoError("Результат невідомий. Перевірте журнал Brevo; не повторюйте автоматично.") from None
+        if response.status_code != 201:
+            raise BrevoError(f"Тест не підтверджено (HTTP {response.status_code}). Перевірте журнал Brevo.")
+        try:
+            message_id = response.json().get("messageId")
+            if not isinstance(message_id, str) or not message_id:
+                raise ValueError()
+        except (ValueError, AttributeError):
+            raise BrevoError("Brevo не повернув ID. Перевірте журнал; не повторюйте автоматично.") from None
+        return message_id
+
+    def test_events(self, message_id, recipient):
+        data = self._get("/smtp/statistics/events", {"messageId":message_id,"email":normalize_email(recipient),"limit":100,"days":30})
+        events = data.get("events", [])
+        if not isinstance(events,list):
+            raise BrevoError("Неочікуваний формат журналу Brevo")
+        return [{"event":str(e.get("event") or ""), "date":str(e.get("date") or "")}
+                for e in events if isinstance(e,dict) and e.get("messageId") == message_id
+                and str(e.get("email") or "").casefold() == recipient.casefold()]
 
     def close(self):
         self._session.close()
