@@ -18,8 +18,15 @@ def import_crm_contacts(con,rows):
         seen.add(email.casefold())
     return len(seen)
 
+def unique_addresses(addresses):
+    result={}
+    for raw in addresses:
+        email=normalize_email(raw)
+        result.setdefault(email.casefold(),email)
+    return list(result.values())
+
 def add_work(con,addresses):
-    addresses=list(dict.fromkeys(normalize_email(a).casefold() for a in addresses))
+    addresses=unique_addresses(addresses)
     if not 1<=len(addresses)<=30:
         raise ValueError("Виберіть від 1 до 30 адрес")
     for email in addresses:
@@ -45,7 +52,7 @@ def work_rows(con,only_work=False):
             ORDER BY a.company,a.email""",(int(only_work),))]
 
 def review_batch(con,addresses,template_id):
-    addresses=list(dict.fromkeys(normalize_email(a).casefold() for a in addresses))
+    addresses=unique_addresses(addresses)
     if not 1<=len(addresses)<=30:
         raise ValueError("Виберіть від 1 до 30 адрес")
     row=con.execute("SELECT subject,body FROM mh_templates WHERE id=?",(template_id,)).fetchone()
@@ -58,5 +65,6 @@ def review_batch(con,addresses,template_id):
             excluded.append((email,"Немає згоди або стоп-лист")); continue
         if con.execute("SELECT 1 FROM mh_template_delivery WHERE email=? AND template_id=?",(email,template_id)).fetchone():
             excluded.append((email,"Шаблон уже передавався")); continue
-        ready.append(email)
+        stored=con.execute("SELECT email FROM mh_addresses WHERE email=?",(email,)).fetchone()
+        ready.append(stored[0])
     return dict(template_id=template_id,subject=row[0],body=row[1],ready=ready,excluded=excluded)
