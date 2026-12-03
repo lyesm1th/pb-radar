@@ -48,7 +48,7 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
     win.mailhunt_tabs=tabs
     tabs.pack(fill="both",expand=True,padx=20,pady=(0,16))
     panes={}
-    for name in ("Контакти","Кампанії","Статистика","Налаштування"):
+    for name in ("Контакти","Кампанії","Шаблони","Підписки","Статистика","Налаштування"):
         tabs.add(name)
         pane=ctk.CTkScrollableFrame(tabs.tab(name))
         pane.pack(fill="both",expand=True,padx=8,pady=8)
@@ -186,6 +186,8 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
         widget.delete(0, "end")
         widget.insert(0, value)
 
+    selected_template=[None]
+    from .mailhunt_templates import init_templates,link_draft
     def load_company(name, url, phone_value='', confirm=True):
         if confirm and any((email.get(), company.get(), contact_phone.get(), source.get(), evidence.get(),
                             subject.get(), body.get("1.0", "end-1c").strip())):
@@ -195,6 +197,7 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
         for widget, value in ((email, ""), (company, name), (contact_phone, phone_value), (source, url),
                               (evidence, ""), (subject, "")):
             replace_entry(widget, value)
+        selected_template[0]=None
         permission.set("Не підтверджено")
         body.delete("1.0", "end")
 
@@ -204,7 +207,16 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
         tabs.set("Контакти")
 
     def apply_template(name):
-        title, text = TEMPLATES[name]
+        from .mailhunt_templates import templates
+        with closing(connect_db()) as con:
+            with con:
+                init_templates(con)
+                row=next((r for r in templates(con) if r["name"]==name),None)
+        if not row:
+            messagebox.showinfo("MailHunt","Виберіть актуальний шаблон у вкладці Шаблони",parent=win)
+            return
+        selected_template[0]=row["id"]
+        title, text = row["subject"],row["body"]
         subject.delete(0, "end")
         subject.insert(0, title)
         body.delete("1.0", "end")
@@ -238,6 +250,7 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
         if not row:
             refresh()
             return
+        selected_template[0]=None
         replace_entry(contact_phone, "")
         for widget, value in ((email, row[0]), (subject, row[1]), (company, row[3] or ""),
                               (source, row[4] or ""), (evidence, row[6] or "")):
@@ -258,7 +271,9 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
                     elif kind == "suppress":
                         suppress(con, address, evidence.get())
                     elif kind == "draft":
-                        save_draft(con, address, subject.get(), body.get("1.0", "end-1c"))
+                        init_templates(con)
+                        draft_id=save_draft(con, address, subject.get(), body.get("1.0", "end-1c"))
+                        link_draft(con,draft_id,selected_template[0])
             refresh()
             messagebox.showinfo("MailHunt", "Збережено локально. Лист не відправлено.", parent=win)
         except Exception as exc:
@@ -276,6 +291,17 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
     build_gmail_draft_send(win,panel,lambda: draft_rows.get(history.get()))
     from .mailhunt_crm_identity_ui import build_identity
     build_identity(win,panel,email.get,contact_phone.get)
+    from .mailhunt_templates_ui import build_templates,build_feedback
+    def use_saved_template(row):
+        if (subject.get() or body.get("1.0","end-1c").strip()) and not messagebox.askyesno("MailHunt","Замінити текст листа?",parent=win):
+            return
+        selected_template[0]=row["id"]
+        replace_entry(subject,row["subject"])
+        body.delete("1.0","end")
+        body.insert("1.0",row["body"])
+        tabs.set("Контакти")
+    build_templates(win,panes["Шаблони"],use_saved_template)
+    build_feedback(win,panes["Підписки"])
     panel=panes["Кампанії"]
     ctk.CTkLabel(panel, text="Аудиторія кампанії · попередній перегляд",
                  font=("Segoe UI", 18, "bold")).pack(anchor="w", pady=(15, 2))
