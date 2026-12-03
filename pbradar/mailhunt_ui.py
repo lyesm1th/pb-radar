@@ -5,7 +5,8 @@ import threading
 from tkinter import messagebox
 import customtkinter as ctk
 
-from .core import connect_db
+from .core import connect_db, read_setting, write_setting
+from .mailhunt_secrets import SETTING, seal_key, unseal_key
 from .mailhunt_brevo import BrevoClient, BrevoError
 from .mailhunt import TEMPLATES, init_schema, save_address, record_permission, suppress, save_draft, campaign_preview
 
@@ -39,27 +40,50 @@ def open_mailhunt(parent, company='', source=''):
     provider = ctk.CTkFrame(panel)
     provider.pack(fill="x", pady=12)
     ctk.CTkLabel(provider, text="Brevo · підключення", font=("Segoe UI", 18, "bold")).pack(anchor="w", padx=12, pady=8)
-    ctk.CTkLabel(provider, text="Ключ лише для поточної перевірки. Не зберігається на диску.").pack(anchor="w", padx=12)
+    ctk.CTkLabel(provider, text="Ключ зберігається лише за вашою згодою, зашифрований Windows DPAPI.").pack(anchor="w", padx=12)
     key_entry = ctk.CTkEntry(provider, show="*", placeholder_text="API-ключ Brevo")
     key_entry.pack(fill="x", padx=12, pady=6)
-    status = ctk.CTkLabel(provider, text="Не підключено", wraplength=700, justify="left")
+    remember = ctk.CTkCheckBox(provider, text="Запам’ятати ключ на цьому ПК")
+    remember.pack(anchor="w", padx=12, pady=6)
+    with closing(connect_db()) as con:
+        saved = bool(read_setting(con, SETTING, ""))
+    status = ctk.CTkLabel(provider, text="Ключ збережено · не перевірено" if saved else "Не підключено", wraplength=700, justify="left")
     status.pack(anchor="w", padx=12, pady=8)
     results = queue.Queue()
 
     def check_brevo():
         secret = key_entry.get()
-        if not secret.strip():
-            status.configure(text="Введіть API-ключ")
+        try:
+            if not secret.strip():
+                with closing(connect_db()) as con:
+                    encrypted = read_setting(con, SETTING, "")
+                if not encrypted:
+                    status.configure(text="Введіть API-ключ")
+                    return
+                secret = unseal_key(encrypted)
+            store = bool(remember.get())
+        except Exception:
+            status.configure(text="Не вдалося відкрити ключ. Введіть його заново.")
             return
         key_entry.delete(0, "end")
         check_btn.configure(state="disabled")
+        forget_btn.configure(state="disabled")
         status.configure(text="Перевірка Brevo…")
 
         def work():
             client = None
             try:
                 client = BrevoClient(secret)
-                results.put(("ok", client.inspect()))
+                data = client.inspect()
+                if store:
+                    try:
+                        with closing(connect_db()) as con:
+                            with con:
+                                write_setting(con, SETTING, seal_key(secret))
+                        data["storage"] = "Ключ збережено у Windows DPAPI."
+                    except Exception:
+                        data["storage"] = "Ключ не збережено: сховище Windows недоступне."
+                results.put(("ok", data))
             except BrevoError as exc:
                 results.put(("error", str(exc)))
             except Exception:
@@ -78,10 +102,13 @@ def open_mailhunt(parent, company='', source=''):
             win.after(120, poll_brevo)
             return
         check_btn.configure(state="normal")
+        forget_btn.configure(state="normal")
         if kind == "error":
             status.configure(text=data)
             return
         lines = ["API доступний · " + data["email"]]
+        if data.get("storage"):
+            lines.append(data["storage"])
         for plan in data["plans"]:
             lines.append(f"Тариф: {plan['type']} | {plan['creditsType']}: {plan['credits']}")
         lines.append("Відправники:")
@@ -93,6 +120,20 @@ def open_mailhunt(parent, company='', source=''):
 
     check_btn = ctk.CTkButton(provider, text="Перевірити акаунт Brevo", command=check_brevo)
     check_btn.pack(anchor="w", padx=12, pady=(0, 10))
+
+    def forget_key():
+        try:
+            with closing(connect_db()) as con:
+                with con:
+                    write_setting(con, SETTING, "")
+            key_entry.delete(0, "end")
+            remember.deselect()
+            status.configure(text="Збережений ключ видалено. Не підключено.")
+        except Exception:
+            status.configure(text="Не вдалося видалити збережений ключ.")
+
+    forget_btn = ctk.CTkButton(provider, text="Видалити збережений ключ", command=forget_key)
+    forget_btn.pack(anchor="w", padx=12, pady=(0, 10))
 
     email = entry("Email одержувача")
     company_name, source_url = company, source
