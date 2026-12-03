@@ -7,9 +7,10 @@ from datetime import datetime,timezone,timedelta
 from pbradar.mailhunt import init_schema,save_address,record_permission,suppress,eligible
 from pbradar.mailhunt_campaigns import init_campaigns,save_campaign,save_details,get_campaign
 from pbradar.mailhunt_testlog import init_testlog,reserve_test,finish_test,record_events
-from pbradar.mailhunt_activation import init_activation,approved_addresses,schedule_campaign
+from pbradar.mailhunt_activation import init_activation,approved_addresses,schedule_campaign,cancel_campaign
 from pbradar.mailhunt_import import consent_csv_rows,import_consents
 from pbradar.mailhunt_brevo import BrevoError
+from pbradar.mailhunt_provider_lists import init_lists,stage_list,verify_staged_list
 
 
 class ActivationTests(unittest.TestCase):
@@ -93,3 +94,29 @@ class ActivationTests(unittest.TestCase):
         self.assertEqual(result["missing"],1)
         self.assertFalse(eligible(self.con,self.address,marketing=True))
         self.assertTrue(eligible(self.con,other,marketing=True))
+
+
+    def test_cancel_known_campaign(self):
+        self.schedule()
+        self.api._session.put.return_value=Mock(status_code=204)
+        self.assertEqual(cancel_campaign(self.con,self.api,self.cid),45)
+        self.assertEqual(self.api._session.put.call_args.kwargs["json"],{"status":"cancel"})
+        with self.assertRaises(ValueError):
+            self.schedule()
+
+    def test_stage_list_and_no_attribute_updates(self):
+        init_lists(self.con)
+        first=Mock(status_code=201)
+        first.json.return_value={"id":7}
+        second=Mock(status_code=202)
+        second.json.return_value={"processId":8}
+        self.api._session.post.side_effect=[first,second]
+        self.assertEqual(stage_list(self.con,self.api,self.cid,3,self.audience),(7,8))
+        payload=self.api._session.post.call_args.kwargs["json"]
+        self.assertEqual(payload["jsonBody"],[{"email":self.address}])
+        self.assertIs(payload["updateExistingContacts"],False)
+        self.assertNotIn("emailBlacklist",payload)
+        self.assertEqual(verify_staged_list(self.con,self.api,self.cid),7)
+        with self.assertRaises(ValueError):
+            stage_list(self.con,self.api,self.cid,3,self.audience)
+        self.assertEqual(self.api._session.post.call_count,2)
