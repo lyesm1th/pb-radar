@@ -45,21 +45,57 @@ def account_email(credentials, session=None):
             session.close()
 
 
+class GmailSetupError(ValueError):
+    """Only fixed, safe diagnostics; never include OAuth URLs or tokens."""
+
+
+def setup_error(stage, exc):
+    if isinstance(exc, GmailSetupError):
+        return str(exc)
+    code = getattr(exc, "error", None)
+    known = {"access_denied": "Доступ відхилено. Перевірте Test users та дозволи.",
+             "invalid_grant": "Дозвіл прострочено або відкликано. Підключіть Gmail заново.",
+             "invalid_client": "Перевірте OAuth Client ID та JSON.",
+             "redirect_uri_mismatch": "Потрібен клієнт типу Desktop app.",
+             "invalid_scope": "Перевірте Data Access у Google Cloud."}
+    if isinstance(code, str) and code in known:
+        return stage + ": " + known[code]
+    if isinstance(exc, (TimeoutError, AttributeError)) and stage == "Авторизація Google":
+        return stage + ": не завершено локальне повернення з браузера (" + type(exc).__name__ + ")."
+    # Exception class only; arbitrary exception text can contain secrets.
+    return stage + ": " + type(exc).__name__ + ". Перевірте налаштування або зверніться до розробника."
+
+
 def authorize(path,expected):
     from google_auth_oauthlib.flow import InstalledAppFlow
     expected=normalize_email(expected)
-    with open(path,encoding="utf-8") as stream:
-        config=json.load(stream)
-    installed=config.get("installed",{})
-    if (not installed.get("client_id","").endswith(".apps.googleusercontent.com")
-        or installed.get("auth_uri")!="https://accounts.google.com/o/oauth2/auth"
-        or installed.get("token_uri")!="https://oauth2.googleapis.com/token"):
-        raise ValueError("Потрібен оригінальний OAuth JSON типу Desktop app від Google")
-    flow=InstalledAppFlow.from_client_config(config,SCOPES,autogenerate_code_verifier=True)
-    creds=flow.run_local_server(host="127.0.0.1",port=0,open_browser=True,
-                               timeout_seconds=180,prompt="consent",login_hint=expected)
-    if not creds.refresh_token or account_email(creds).casefold()!=expected.casefold():
-        raise ValueError("Вибрано інший акаунт або немає дозволу на повторний доступ")
+    try:
+        with open(path,encoding="utf-8-sig") as stream:
+            config=json.load(stream)
+        installed=config.get("installed",{})
+        if (not installed.get("client_id","").endswith(".apps.googleusercontent.com")
+            or installed.get("auth_uri") not in ("https://accounts.google.com/o/oauth2/auth",
+                                                  "https://accounts.google.com/o/oauth2/v2/auth")
+            or installed.get("token_uri")!="https://oauth2.googleapis.com/token"):
+            raise GmailSetupError("Потрібен оригінальний OAuth JSON типу Desktop app від Google")
+        flow=InstalledAppFlow.from_client_config(config,SCOPES,autogenerate_code_verifier=True)
+    except Exception as exc:
+        raise GmailSetupError(setup_error("OAuth JSON",exc)) from None
+    try:
+        creds=flow.run_local_server(host="127.0.0.1",port=0,open_browser=True,
+                                   authorization_prompt_message=None,
+                                   success_message="Google authorization received. Return to MailHunt.",
+                                   timeout_seconds=180,prompt="consent",login_hint=expected)
+    except Exception as exc:
+        raise GmailSetupError(setup_error("Авторизація Google",exc)) from None
+    try:
+        actual=account_email(creds)
+    except Exception as exc:
+        raise GmailSetupError(setup_error("Перевірка акаунта Google",exc)) from None
+    if not creds.refresh_token:
+        raise GmailSetupError("Google не повернув refresh token. Підключіть Gmail заново.")
+    if actual.casefold()!=expected.casefold():
+        raise GmailSetupError("Вибрано інший акаунт Google")
     return creds,expected
 
 
