@@ -64,6 +64,8 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
 
     from .mailhunt_gmail_ui import build_gmail_settings
     build_gmail_settings(win,panel)
+    from .mailhunt_optout_ui import build_optout
+    build_optout(win,panel)
 
     provider = ctk.CTkFrame(panel)
     provider.pack(fill="x", pady=12)
