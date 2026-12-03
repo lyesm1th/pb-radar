@@ -1,0 +1,115 @@
+"""Gmail send-only OAuth, no mailbox reading, no bulk delivery."""
+import base64
+import json
+from email.message import EmailMessage
+from email.utils import formataddr
+from datetime import datetime, timezone
+
+from .bitrix_sync import _dpapi
+from .mailhunt import normalize_email, now
+
+SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email",
+          "https://www.googleapis.com/auth/gmail.send"]
+SETTING = "mailhunt_gmail_oauth_dpapi_v1"
+PREFIX = b"MailHunt:Gmail:v1\x00"
+
+
+def seal_credentials(credentials, address):
+    raw=json.dumps({"credentials":json.loads(credentials.to_json()),"address":normalize_email(address)}).encode()
+    return base64.b64encode(_dpapi(PREFIX+raw)).decode()
+
+
+def restore_credentials(value):
+    from google.oauth2.credentials import Credentials
+    raw=_dpapi(base64.b64decode(value,validate=True),True)
+    if not raw.startswith(PREFIX):
+        raise ValueError("Некоректне сховище Gmail")
+    data=json.loads(raw[len(PREFIX):])
+    return Credentials.from_authorized_user_info(data["credentials"],SCOPES),normalize_email(data["address"])
+
+
+def account_email(credentials, session=None):
+    from google.auth.transport.requests import AuthorizedSession
+    own=session is None
+    session=session or AuthorizedSession(credentials)
+    try:
+        response=session.get("https://openidconnect.googleapis.com/v1/userinfo",timeout=20,allow_redirects=False)
+        if response.status_code!=200:
+            raise ValueError("Не вдалося перевірити акаунт Google")
+        data=response.json()
+        if data.get("email_verified") is not True:
+            raise ValueError("Email Google не підтверджено")
+        return normalize_email(data["email"])
+    finally:
+        if own:
+            session.close()
+
+
+def authorize(path,expected):
+    from google_auth_oauthlib.flow import InstalledAppFlow
+    expected=normalize_email(expected)
+    with open(path,encoding="utf-8") as stream:
+        config=json.load(stream)
+    installed=config.get("installed",{})
+    if (not installed.get("client_id","").endswith(".apps.googleusercontent.com")
+        or installed.get("auth_uri")!="https://accounts.google.com/o/oauth2/auth"
+        or installed.get("token_uri")!="https://oauth2.googleapis.com/token"):
+        raise ValueError("Потрібен оригінальний OAuth JSON типу Desktop app від Google")
+    flow=InstalledAppFlow.from_client_config(config,SCOPES,autogenerate_code_verifier=True)
+    creds=flow.run_local_server(host="127.0.0.1",port=0,open_browser=True,
+                               timeout_seconds=180,prompt="consent",login_hint=expected)
+    if not creds.refresh_token or account_email(creds).casefold()!=expected.casefold():
+        raise ValueError("Вибрано інший акаунт або немає дозволу на повторний доступ")
+    return creds,expected
+
+
+def init_gmail_log(con):
+    con.executescript("""
+    CREATE TABLE IF NOT EXISTS mh_gmail_tests (
+        id INTEGER PRIMARY KEY, sender TEXT NOT NULL, status TEXT NOT NULL,
+        message_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+    );
+    """)
+
+
+def send_self_test(con, credentials, expected, session=None):
+    from google.auth.transport.requests import AuthorizedSession
+    expected=normalize_email(expected)
+    own=session is None
+    session=session or AuthorizedSession(credentials)
+    try:
+        if account_email(credentials,session).casefold()!=expected.casefold():
+            raise ValueError("Акаунт Gmail змінився")
+        message=EmailMessage()
+        message["From"]=formataddr(("MailHunt",expected))
+        message["To"]=expected
+        message["Subject"]="MailHunt: тест Gmail"
+        message.set_content("Тест підключення Gmail до MailHunt. Реклами немає.")
+        raw=base64.urlsafe_b64encode(message.as_bytes()).decode()
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            if con.execute("SELECT 1 FROM mh_gmail_tests WHERE sender=? COLLATE NOCASE AND status IN ('pending','unknown')",(expected,)).fetchone():
+                raise ValueError("Є тест з невідомим результатом. Перевірте Надіслані в Gmail.")
+            row=con.execute("INSERT INTO mh_gmail_tests(sender,status,created_at) VALUES(?,'pending',?)",(expected,now())).lastrowid
+            con.commit()
+        except Exception:
+            con.rollback()
+            raise
+        try:
+            response=session.post("https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+                                  json={"raw":raw},timeout=20,allow_redirects=False)
+            if response.status_code!=200:
+                raise ValueError()
+            mid=response.json().get("id")
+            if not isinstance(mid,str) or not mid:
+                raise ValueError()
+        except Exception:
+            with con:
+                con.execute("UPDATE mh_gmail_tests SET status='unknown' WHERE id=?",(row,))
+            raise ValueError("Результат тесту не підтверджено. Перевірте Надіслані в Gmail; не повторюйте автоматично.") from None
+        with con:
+            con.execute("UPDATE mh_gmail_tests SET status='accepted',message_id=? WHERE id=?",(mid,row))
+        return mid
+    finally:
+        if own:
+            session.close()
