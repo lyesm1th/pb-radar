@@ -113,3 +113,65 @@ def send_self_test(con, credentials, expected, session=None):
     finally:
         if own:
             session.close()
+
+
+def init_individual_log(con):
+    con.executescript("""
+    CREATE TABLE IF NOT EXISTS mh_gmail_individual (
+        draft_id INTEGER PRIMARY KEY, sender TEXT NOT NULL, recipient TEXT NOT NULL,
+        status TEXT NOT NULL, message_id TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL
+    );
+    """)
+
+
+def send_requested_draft(con,credentials,expected,draft_id,reviewed,session=None):
+    """Send one reviewed response to an explicitly requesting contact, not a campaign."""
+    from google.auth.transport.requests import AuthorizedSession
+    from .mailhunt import eligible
+    expected=normalize_email(expected)
+    own=session is None
+    session=session or AuthorizedSession(credentials)
+    try:
+        if account_email(credentials,session).casefold()!=expected.casefold():
+            raise ValueError("Акаунт Gmail змінився")
+        con.execute("BEGIN IMMEDIATE")
+        try:
+            row=con.execute("SELECT email,subject,body FROM mh_drafts WHERE id=?",(draft_id,)).fetchone()
+            if row is None or tuple(row)!=tuple(reviewed):
+                raise ValueError("Чернетка змінилася")
+            recipient,subject,body=row
+            basis=con.execute("SELECT basis FROM mh_addresses WHERE email=?",(recipient,)).fetchone()
+            if not basis or basis[0]!="requested_reply" or not eligible(con,recipient):
+                raise ValueError("Потрібен підтверджений запит клієнта; перевірте стоп-лист")
+            if con.execute("SELECT 1 FROM mh_gmail_individual WHERE draft_id=?",(draft_id,)).fetchone():
+                raise ValueError("Ця чернетка вже передавалася. Перевірте Надіслані Gmail.")
+            message=EmailMessage()
+            message["From"]=expected
+            message["To"]=normalize_email(recipient)
+            message["Subject"]=subject
+            message.set_content(body)
+            raw=base64.urlsafe_b64encode(message.as_bytes()).decode()
+            con.execute("INSERT INTO mh_gmail_individual(draft_id,sender,recipient,status,created_at) VALUES(?,?,?,'pending',?)",
+                        (draft_id,expected,recipient,now()))
+            con.commit()
+        except Exception:
+            con.rollback()
+            raise
+        try:
+            response=session.post("https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
+                                  json={"raw":raw},timeout=20,allow_redirects=False)
+            if response.status_code!=200:
+                raise ValueError()
+            mid=response.json().get("id")
+            if not isinstance(mid,str) or not mid:
+                raise ValueError()
+        except Exception:
+            with con:
+                con.execute("UPDATE mh_gmail_individual SET status='unknown' WHERE draft_id=?",(draft_id,))
+            raise ValueError("Результат невідомий. Не повторюйте без перевірки Gmail.") from None
+        with con:
+            con.execute("UPDATE mh_gmail_individual SET status='accepted',message_id=? WHERE draft_id=?",(mid,draft_id))
+        return mid
+    finally:
+        if own:
+            session.close()
