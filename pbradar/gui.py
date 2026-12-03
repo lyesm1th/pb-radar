@@ -201,6 +201,9 @@ class App(ctk.CTk):
             fg_color=PANEL_RAISED, hover_color="#315174", text_color=TEXT,
             font=(FONT, 19), command=self.reset_layout)
         self.reset_layout_btn.pack(side="right", padx=(12, 0))
+        from .mailhunt_ui import open_mailhunt
+        ctk.CTkButton(top, text="MailHunt", width=100, height=34,
+                      fg_color=ACCENT, command=lambda: open_mailhunt(self)).pack(side="right", padx=(12, 0))
         self.osm_badge = ctk.CTkLabel(top, text="OSM · перевірка…", text_color=ACCENT,
                                       fg_color=PANEL_RAISED, corner_radius=12, height=34,
                                       font=(FONT, 11, "bold"))
@@ -385,6 +388,7 @@ class App(ctk.CTk):
         self.copy_menu.add_separator()
         self.copy_menu.add_command(label="Відкрити посилання", command=self.open_contact_link)
         self.copy_menu.add_command(label="Деталі звірки", command=self.show_verification_details)
+        self.copy_menu.add_command(label="MailHunt · підготувати лист", command=self.open_mailhunt_selected)
         legend = ctk.CTkFrame(panel, fg_color="transparent")
         legend.pack(fill="x", padx=16, pady=(5, 8))
         ctk.CTkLabel(legend, text="Джерела:", text_color=MUTED,
@@ -462,6 +466,14 @@ class App(ctk.CTk):
             url = visible_link(self.rows[selected[0]])
             if url:
                 webbrowser.open(url)
+
+    def open_mailhunt_selected(self):
+        from .mailhunt_ui import open_mailhunt
+        selected = self.table.selection()
+        if selected and selected[0] in self.rows:
+            row = self.rows[selected[0]]
+            open_mailhunt(self, company=str(row.get("name") or ""),
+                          source=str(row.get("website") or row.get("source_url") or ""))
 
     def open_work_queue(self):
         from .work_queue import WorkQueueWindow
