@@ -58,6 +58,8 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self._crm_busy = False
         self._crm_generation = 0
         self._crm_pending = set()
+        self._crm_inflight = set()
+        self._dial_wait = {}
         self._crm_config_key = None
         self._crm_stop = threading.Event()
         self._manager_labels = {}
@@ -494,6 +496,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self.counter.set(f"{'Опрацьовано' if self.completed_view else 'В роботі'}: {len(all_rows)}  ·  Знайдено: {len(self.rows)}")
         previous = self.active_phone
         self._selection_lock = True
+        scroll = self.table.yview()
         for child in self.table.get_children():
             self.table.delete(child)
         for row in self.rows.values():
@@ -515,6 +518,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
             self._show(self.rows[first])
         else:
             self._show(None)
+        if scroll: self.table.yview_moveto(scroll[0])
         self._selection_lock = False
         self.schedule_crm([r["phone"] for r in all_rows])
 
@@ -546,11 +550,12 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self._lead_snapshot = {}
         self._snapshot_stage = ""
         self._crm_edited = False
-        self._stage_options = {}
+        self._stage_options = {f"{name} · {code}":code for code,name in self._stage_labels.items()}
         self._selected_lead = str(row.get("crm_selected_lead") or "") if row else ""
         self._selected_portal = str(row.get("crm_selected_portal") or "") if row else ""
-        self.stage_var.set("—")
-        self.stage_choice.configure(state="disabled", values=[])
+        stage = row.get("crm_stage","") if row else ""
+        self.stage_var.set(next((label for label,code in self._stage_options.items() if code==stage),stage or "—"))
+        self.stage_choice.configure(state="readonly" if row and self._stage_options else "disabled", values=list(self._stage_options))
         self.update_crm_detail()
         for key, var in self.crm_vars.items():
             var.set(row.get(key, "") if row else "")
@@ -577,7 +582,25 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self._lead_choices = {f"#{m['id']} · {m['title'] or 'Без назви'} · {m['manager']}": m for m in leads}
         self.lead_choice.configure(values=list(self._lead_choices),
                                    state="readonly" if leads else "disabled")
+        if not self._selected_lead and self.active_phone:
+            stage=self._stage_options.get(self.stage_var.get(),self.stage_var.get())
+            self._stage_options={f"{name} · {code}":code for code,name in self._stage_labels.items()}
+            self.stage_choice.configure(values=list(self._stage_options),state="readonly" if self._stage_options else "disabled")
+            self.stage_var.set(next((label for label,code in self._stage_options.items() if code==stage),stage or "—"))
         if self._crm_edited:
+            if not self._selected_lead:
+                match=choose_lead(result)
+                if match:
+                    # Preserve all user-entered values and compare them with the new card.
+                    self._selected_lead,self._selected_portal=str(match["id"]),portal
+                    self._lead_snapshot=match.get("fields",{}).copy()
+                    self._snapshot_stage=match.get("stage","")
+                    self.lead_var.set(next((label for label,m in self._lead_choices.items() if m["id"]==match["id"]),""))
+                    self._loading=True
+                    try:
+                        for key,var in self.crm_vars.items():
+                            if not var.get().strip(): var.set(self._lead_snapshot.get(key,""))
+                    finally: self._loading=False
             return
         if self._selected_lead and self._selected_portal != portal:
             self.lead_var.set("Перевиберіть лід CRM")
@@ -639,11 +662,11 @@ class WorkQueueWindow(ctk.CTkToplevel):
                 raise ValueError("Перевиберіть відповідального зі списку CRM.")
             details = draft_fields({key: var.get() for key, var in self.crm_vars.items()}, self._lead_snapshot)
             stage = self._stage_options.get(self.stage_var.get(), "")
-            if not self._lead_snapshot and self._selected_lead:
+            if not stage and self.stage_var.get() not in ("","—"):
                 stage = self.rows.get(self.active_phone, {}).get("crm_stage", "")
             details.update(crm_target_manager=target, crm_target_portal=self._manager_portal if target else "",
                            crm_selected_lead=self._selected_lead, crm_selected_portal=self._selected_portal,
-                           crm_stage=stage if self._selected_lead and stage != self._snapshot_stage else "")
+                           crm_stage=stage if stage != self._snapshot_stage else "")
             with connect_db() as con:
                 save_work_result(con, self.active_phone, self.status_field.get(),
                                  self.result.get("1.0", "end-1c"), self.date_var.get().strip(),
@@ -777,6 +800,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self._crm_generation += 1
         self._crm_results.clear()
         self._crm_pending.clear()
+        self._crm_inflight.clear()
         self._crm_busy = False
         if self.dirty:
             # A CRM refresh must never reset an unsaved note.
@@ -785,6 +809,12 @@ class WorkQueueWindow(ctk.CTkToplevel):
             self.schedule_crm(list(self.rows))
         else:
             self.refresh()
+
+    def refresh_crm_phone(self, phone):
+        if phone not in self.rows or phone in self._crm_inflight: return
+        result=self._crm_results.get(phone)
+        if result is not None: result["checked"]=0
+        self.schedule_crm([phone])
 
     def paint_crm(self, phone):
         if self.table.exists(phone):
@@ -830,6 +860,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
             self._crm_generation += 1
             self._crm_results.clear()
             self._crm_pending.clear()
+            self._crm_inflight.clear()
             self._crm_busy = False
             for phone in self.rows:
                 self.paint_crm(phone)
@@ -845,6 +876,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
             self._crm_generation += 1
             self._crm_results.clear()
             self._crm_pending.clear()
+            self._crm_inflight.clear()
             self._crm_busy = False
             for phone in self.rows:
                 self.paint_crm(phone)
@@ -860,14 +892,13 @@ class WorkQueueWindow(ctk.CTkToplevel):
             self._crm_generation += 1
             self._crm_results.clear()
             self._crm_pending.clear()
+            self._crm_inflight.clear()
             self._crm_busy = False
         now = time.monotonic()
         for phone in phones:
             result = self._crm_results.get(phone)
-            if result is None or now - result.get("checked", 0) > 120:
+            if phone not in self._crm_inflight and (result is None or now - result.get("checked", 0) > 900):
                 self._crm_pending.add(phone)
-                self._crm_results.pop(phone, None)
-                self.paint_crm(phone)
         if self._crm_busy:
             return
         if not self._crm_pending:
@@ -875,6 +906,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
             return
         batch = sorted(self._crm_pending, key=lambda phone: (phone != self.active_phone, phone))
         self._crm_pending.clear()
+        self._crm_inflight.update(batch)
         self._crm_busy = True
         generation = self._crm_generation
         stop = self._crm_stop
@@ -935,6 +967,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
                     self.load_manager_choices(key[0], key[1], result)
                     continue
                 self._crm_pending.discard(phone)
+                self._crm_inflight.discard(phone)
                 result["checked"] = time.monotonic()
                 self._crm_results[phone] = result
                 self.paint_crm(phone)
@@ -1139,9 +1172,16 @@ class WorkQueueWindow(ctk.CTkToplevel):
                         people = api.call("user.get", filter={"ID": int(target), "ACTIVE": True})
                         if not any(str(p.get("ID")) == target and p.get("ACTIVE") not in (False, "N") for p in people):
                             raise SyncError("Обраний менеджер неактивний або недоступний.")
-                    plan = proposal(api, row, target, allow_create)
-                    if plan["action"] == "update" and not row.get("crm_selected_lead"):
-                        plan = {"action": "skip", "reason": "Оберіть картку ліда у правій панелі та збережіть результат перед SYNC"}
+                    # Reconcile a single active lead by phone, including a new telephony lead.
+                    if not row.get("crm_selected_lead"):
+                        match=choose_lead(lookup_phone(api,row["phone"],manager))
+                        if match:
+                            row=dict(row,crm_selected_lead=str(match["id"]),crm_selected_portal=portal)
+                    with connect_db() as con:
+                        dialed=bool(read_setting(con,"bitrix_dial_attempt:"+portal+":"+row["phone"]))
+                    plan = proposal(api, row, target, allow_create and not dialed)
+                    if dialed and plan["action"]=="skip" and "Лід не знайдено" in plan["reason"]:
+                        plan={"action":"skip","reason":"Очікуємо лід телефонії. Перевірте номер у CRM; дубль не створюємо."}
                     if plan["action"] == "create":
                         with connect_db() as con:
                             previous = read_setting(con, "bitrix_create_attempt:" + portal + ":" + row["phone"])
@@ -1172,13 +1212,13 @@ class WorkQueueWindow(ctk.CTkToplevel):
                         target = target_manager(row, portal, manager)
                         lead_id = apply(api, row, target, plan, allow_create, guard_create)
                         with connect_db() as con:
-                            clean = dict(row)
+                            clean = dict(row,crm_selected_lead=str(lead_id),crm_selected_portal=portal)
                             for field in ("crm_title","crm_company","crm_first_name","crm_last_name","crm_post","crm_stage"):
                                 clean[field] = ""
-                            con.execute("""UPDATE work_items SET crm_synced=?,crm_lead_id=?,
+                            con.execute("""UPDATE work_items SET crm_synced=?,crm_lead_id=?,crm_selected_lead=?,crm_selected_portal=?,
                                         crm_title='',crm_company='',crm_first_name='',crm_last_name='',crm_post='',crm_stage=''
                                         WHERE phone=?""",
-                                        (fingerprint(clean, portal, target), lead_id, row["phone"]))
+                                        (fingerprint(clean, portal, target), lead_id, str(lead_id), portal, row["phone"]))
                         results.append((True, f"{row['name']}: лід #{lead_id}"))
                     except SyncError as exc:
                         results.append((False, f"{row['name']}: {exc}"))
@@ -1188,7 +1228,8 @@ class WorkQueueWindow(ctk.CTkToplevel):
 
             def finished(results):
                 self.on_change()
-                self.refresh_crm()
+                for row,_ in selected:
+                    self.refresh_crm_phone(row["phone"])
                 done = sum(ok for ok, _ in results)
                 if only_phone:
                     self.sync_status.set(("✓ " if done else "Помилка: ") + results[0][1])
@@ -1339,6 +1380,12 @@ class WorkQueueWindow(ctk.CTkToplevel):
             if sys.platform != "win32":
                 raise OSError("Windows required")
             os.startfile("tel:" + phone)
+            self._dial_wait[phone]=time.monotonic()
+            if self._crm_config_key:
+                with connect_db() as con:
+                    write_setting(con,"bitrix_dial_attempt:"+self._crm_config_key[0]+":"+phone,"1")
+            for delay in (3000,12000,30000,60000):
+                self.after(delay,lambda p=phone:self.refresh_crm_phone(p))
             self.sync_status.set("Номер передано у телефонію Windows; дзвінок не підтверджено.")
         except OSError:
             self.copy_phone(phone)
