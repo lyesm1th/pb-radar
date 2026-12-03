@@ -7,7 +7,7 @@ from tkinter import filedialog,messagebox
 from . import mailhunt_theme as ctk
 from .core import connect_db,read_setting,write_setting
 from .mailhunt_gmail import (SETTING,authorize,seal_credentials,restore_credentials,
-                             account_email,init_gmail_log,send_self_test)
+                             account_email,init_gmail_log,send_self_test,GmailSetupError,setup_error)
 
 
 def build_gmail_settings(win,panel):
@@ -25,14 +25,14 @@ def build_gmail_settings(win,panel):
     results=queue.Queue()
     buttons=[]
 
-    def start(work):
+    def start(work,stage):
         for b in buttons:
             b.configure(state="disabled")
         def worker():
             try:
                 results.put(("ok",work()))
-            except Exception:
-                results.put(("error","Операцію не підтверджено. Перевірте авторизацію та папку Надіслані Gmail; не повторюйте тест автоматично."))
+            except Exception as exc:
+                results.put(("error",setup_error(stage,exc) + (" Перевірте Надіслані Gmail; не повторюйте автоматично." if stage=="Тестове відправлення" else "")))
         def poll():
             try:
                 kind,msg=results.get_nowait()
@@ -59,18 +59,21 @@ def build_gmail_settings(win,panel):
             return
         def work():
             creds,account=authorize(path,expected)
-            encrypted=seal_credentials(creds,account)
+            try:
+                encrypted=seal_credentials(creds,account)
+            except Exception as exc:
+                raise GmailSetupError(setup_error("Збереження Windows DPAPI",exc)) from None
             with closing(connect_db()) as con:
                 with con:
                     write_setting(con,SETTING,encrypted)
             return "Підключено Gmail: "+account
-        start(work)
+        start(work,"Підключення Gmail")
 
     def stored():
         with closing(connect_db()) as con:
             data=read_setting(con,SETTING,"")
         if not data:
-            raise ValueError("Потрібна авторизація")
+            raise GmailSetupError("Локального токена немає. Спочатку підключіть Gmail (OAuth JSON).")
         return restore_credentials(data)
 
     def check():
@@ -79,7 +82,7 @@ def build_gmail_settings(win,panel):
             if account_email(creds).casefold()!=expected.casefold():
                 raise ValueError("Акаунт змінився")
             return "Gmail авторизовано: "+expected
-        start(work)
+        start(work,"Перевірка Gmail")
 
     def test():
         if not messagebox.askyesno("MailHunt","Надіслати один нерекламний лист з підключеної скриньки на неї саму?",parent=win):
@@ -90,7 +93,7 @@ def build_gmail_settings(win,panel):
                 init_gmail_log(con)
                 mid=send_self_test(con,creds,expected)
             return "Google прийняв тест: "+mid+". Перевірте скриньку."
-        start(work)
+        start(work,"Тестове відправлення")
 
     def forget():
         if messagebox.askyesno("MailHunt","Видалити локальний токен? Для відкликання дозволу також скористайтеся налаштуваннями Google.",parent=win):
