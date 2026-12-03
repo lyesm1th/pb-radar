@@ -270,6 +270,8 @@ def open_mailhunt(parent, company='', source=''):
     ctk.CTkLabel(panel, text="Останні чернетки").pack(anchor="w", pady=(10, 2))
     history.pack(fill="x")
     ctk.CTkButton(panel, text="Відкрити чернетку", command=restore_draft).pack(anchor="w", pady=8)
+    from .mailhunt_gmail_ui import build_gmail_draft_send
+    build_gmail_draft_send(win,panel,lambda: draft_rows.get(history.get()))
     panel=panes["Кампанії"]
     ctk.CTkLabel(panel, text="Аудиторія кампанії · попередній перегляд",
                  font=("Segoe UI", 18, "bold")).pack(anchor="w", pady=(15, 2))
