@@ -2,6 +2,7 @@ import base64
 import sqlite3
 import unittest
 from email import message_from_bytes
+from email.utils import parseaddr
 from unittest.mock import Mock
 
 from pbradar.mailhunt import init_schema,save_address,record_permission,save_draft,suppress
@@ -36,9 +37,12 @@ class GmailTests(unittest.TestCase):
         self.assertEqual(send_self_test(self.con,None,self.sender,self.session),"test-message")
         msg=message_from_bytes(base64.urlsafe_b64decode(self.session.post.call_args.kwargs["json"]["raw"]))
         self.assertEqual(msg["To"],self.sender)
+        self.assertEqual(parseaddr(msg["From"]),("POLSKI BRAMY",self.sender))
 
     def test_requested_reply_and_duplicate(self):
         self.assertEqual(self.send(),"test-message")
+        msg=message_from_bytes(base64.urlsafe_b64decode(self.session.post.call_args.kwargs["json"]["raw"]))
+        self.assertEqual(parseaddr(msg["From"]),("POLSKI BRAMY",self.sender))
         with self.assertRaises(ValueError):
             self.send()
         self.assertEqual(self.session.post.call_count,1)
