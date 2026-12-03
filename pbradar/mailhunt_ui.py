@@ -326,7 +326,7 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
         body.insert("1.0",row["body"])
         tabs.set("Контакти")
     build_templates(win,panes["Шаблони"],use_saved_template)
-    build_feedback(win,panes["Підписки"])
+    refresh_feedback=build_feedback(win,panes["Підписки"])
     from .mailhunt_crm_clients_ui import build_crm_clients
     def use_crm_contact(row):
         from .core import parse_ua_phones
@@ -337,7 +337,7 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
         tabs.set("Контакти")
     build_crm_clients(win,panes["Клієнти Bitrix24"],use_crm_contact)
     from .mailhunt_workflow_ui import build_workflow
-    build_workflow(win,panes["У роботі"])
+    refresh_workflow=build_workflow(win,panes["У роботі"])
     panel=panes["Кампанії"]
     ctk.CTkLabel(panel, text="Аудиторія кампанії · попередній перегляд",
                  font=("Segoe UI", 18, "bold")).pack(anchor="w", pady=(15, 2))
@@ -690,7 +690,11 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
             raise ValueError("Виберіть кампанію у списку")
         return cid
     ctk.CTkButton(stats,text="Оновити список кампаній",command=refresh_stats).pack(anchor="w",pady=5)
-    tabs.configure(command=lambda: refresh_stats() if tabs.get()=="Статистика" else None)
+    def refresh_active_tab():
+        callbacks={"Статистика":refresh_stats,"Підписки":refresh_feedback,"У роботі":refresh_workflow}
+        callback=callbacks.get(tabs.get())
+        if callback: callback()
+    tabs.configure(command=refresh_active_tab)
 
     from .mailhunt_marketing_ui import build_marketing_export
     build_marketing_export(win, panel, selected_campaign, panes["Статистика"], selected_stats_campaign)
