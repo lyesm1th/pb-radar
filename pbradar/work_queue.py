@@ -59,7 +59,6 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self._crm_generation = 0
         self._crm_pending = set()
         self._crm_inflight = set()
-        self._dial_wait = {}
         self._crm_config_key = None
         self._crm_stop = threading.Event()
         self._manager_labels = {}
@@ -1205,6 +1204,8 @@ class WorkQueueWindow(ctk.CTkToplevel):
                             # never trigger an automatic second add on this PC.
                             key = "bitrix_create_attempt:" + portal + ":" + row["phone"]
                             with connect_db() as con:
+                                if read_setting(con,"bitrix_dial_attempt:"+portal+":"+row["phone"]):
+                                    raise SyncError("Очікуємо лід телефонії; створення дубля заблоковано.")
                                 if read_setting(con, key):
                                     raise SyncError("Попередня спроба створення; перевірте CRM.")
                                 write_setting(con, key, "1")
@@ -1380,7 +1381,6 @@ class WorkQueueWindow(ctk.CTkToplevel):
             if sys.platform != "win32":
                 raise OSError("Windows required")
             os.startfile("tel:" + phone)
-            self._dial_wait[phone]=time.monotonic()
             if self._crm_config_key:
                 with connect_db() as con:
                     write_setting(con,"bitrix_dial_attempt:"+self._crm_config_key[0]+":"+phone,"1")
