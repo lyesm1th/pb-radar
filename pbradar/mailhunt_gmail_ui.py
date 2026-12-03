@@ -14,7 +14,7 @@ def build_gmail_settings(win,panel):
     frame=ctk.CTkFrame(panel,fg_color=ctk.PANEL_RAISED)
     frame.pack(fill="x",pady=12)
     ctk.CTkLabel(frame,text="Gmail · OAuth 2.0",font=(ctk.FONT,18,"bold")).pack(anchor="w",padx=12,pady=8)
-    ctk.CTkLabel(frame,text="Доступ лише до надсилання. Тест — тільки на власну адресу.",wraplength=700).pack(anchor="w",padx=12)
+    ctk.CTkLabel(frame,text="Надсилання та необов’язковий доступ до заголовків відповідей. Тест — тільки на власну адресу.",wraplength=700).pack(anchor="w",padx=12)
     email=ctk.CTkEntry(frame,placeholder_text="Погоджена адреса Gmail")
     email.pack(fill="x",padx=12,pady=6)
     status=ctk.CTkLabel(frame,text="Не підключено",wraplength=700)
@@ -47,18 +47,19 @@ def build_gmail_settings(win,panel):
         threading.Thread(target=worker,daemon=True).start()
         win.after(150,poll)
 
-    def connect():
+    def connect(read_replies=False):
         expected=email.get().strip()
         if not expected:
             messagebox.showinfo("MailHunt","Вкажіть адресу Gmail",parent=win)
             return
+        if read_replies and not messagebox.askyesno("MailHunt","Дозволити читання заголовків відповідей у раніше надісланих через MailHunt листуваннях? Тіла листів не читаються.",parent=win): return
         path=filedialog.askopenfilename(parent=win,filetypes=[("Google OAuth JSON","*.json")])
         if not path:
             return
         if not messagebox.askyesno("MailHunt","Відкрити Google для авторизації та зберегти токен локально через Windows DPAPI?",parent=win):
             return
         def work():
-            creds,account=authorize(path,expected)
+            creds,account=authorize(path,expected,read_replies=read_replies)
             try:
                 encrypted=seal_credentials(creds,account)
             except Exception as exc:
@@ -102,7 +103,7 @@ def build_gmail_settings(win,panel):
                     write_setting(con,SETTING,"")
             status.configure(text="Не підключено")
 
-    for label,callback in (("Підключити Gmail (OAuth JSON)",connect),("Перевірити Gmail",check),
+    for label,callback in (("Підключити Gmail (OAuth JSON)",connect),("Підключити Gmail + відповіді",lambda:connect(True)),("Перевірити Gmail",check),
                            ("Тест на власну скриньку",test),("Видалити локальний токен Gmail",forget)):
         b=ctk.CTkButton(frame,text=label,command=callback)
         b.pack(anchor="w",padx=12,pady=5)
