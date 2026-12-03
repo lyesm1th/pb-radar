@@ -10,6 +10,7 @@ from .mailhunt import normalize_email, now
 
 SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email",
           "https://www.googleapis.com/auth/gmail.send"]
+METADATA_SCOPE = "https://www.googleapis.com/auth/gmail.metadata"
 SETTING = "mailhunt_gmail_oauth_dpapi_v1"
 SENDER_NAME = "POLSKI BRAMY"
 PREFIX = b"MailHunt:Gmail:v1\x00"
@@ -26,7 +27,9 @@ def restore_credentials(value):
     if not raw.startswith(PREFIX):
         raise ValueError("Некоректне сховище Gmail")
     data=json.loads(raw[len(PREFIX):])
-    return Credentials.from_authorized_user_info(data["credentials"],SCOPES),normalize_email(data["address"])
+    stored=data["credentials"]
+    scopes=SCOPES+[METADATA_SCOPE] if METADATA_SCOPE in (stored.get("scopes") or []) else SCOPES
+    return Credentials.from_authorized_user_info(stored,scopes),normalize_email(data["address"])
 
 
 def account_email(credentials, session=None):
@@ -67,7 +70,7 @@ def setup_error(stage, exc):
     return stage + ": " + type(exc).__name__ + ". Перевірте налаштування або зверніться до розробника."
 
 
-def authorize(path,expected):
+def authorize(path,expected,read_replies=False):
     from google_auth_oauthlib.flow import InstalledAppFlow
     expected=normalize_email(expected)
     try:
@@ -79,7 +82,7 @@ def authorize(path,expected):
                                                   "https://accounts.google.com/o/oauth2/v2/auth")
             or installed.get("token_uri")!="https://oauth2.googleapis.com/token"):
             raise GmailSetupError("Потрібен оригінальний OAuth JSON типу Desktop app від Google")
-        flow=InstalledAppFlow.from_client_config(config,SCOPES,autogenerate_code_verifier=True)
+        flow=InstalledAppFlow.from_client_config(config,SCOPES+([METADATA_SCOPE] if read_replies else []),autogenerate_code_verifier=True)
     except Exception as exc:
         raise GmailSetupError(setup_error("OAuth JSON",exc)) from None
     try:
