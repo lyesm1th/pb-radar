@@ -546,6 +546,9 @@ def open_mailhunt(parent, company='', source=''):
     sync_btn.pack(anchor="w",pady=5)
     ctk.CTkButton(panel,text="Симуляція черги кампанії",command=dry_run).pack(anchor="w",pady=5)
 
+    from .mailhunt_marketing_ui import build_marketing_export
+    build_marketing_export(win, panel, selected_campaign)
+
     refresh_campaigns()
 
     refresh()
