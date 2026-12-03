@@ -8,6 +8,7 @@ import customtkinter as ctk
 from .core import connect_db, read_setting, write_setting
 from .mailhunt_secrets import SETTING, seal_key, unseal_key
 from .mailhunt_import import import_rows, csv_rows, bitrix_rows
+from .mailhunt_campaigns import init_campaigns, save_campaign, campaign_status
 from .bitrix_sync import Bitrix, unseal
 from .mailhunt_brevo import BrevoClient, BrevoError
 from .mailhunt import TEMPLATES, init_schema, save_address, record_permission, suppress, save_draft, campaign_preview
@@ -337,6 +338,60 @@ def open_mailhunt(parent, company='', source=''):
     ctk.CTkButton(panel, text="Імпорт CSV", command=import_csv).pack(anchor="w", pady=5)
     crm_btn = ctk.CTkButton(panel, text="Імпорт моїх контактів Bitrix24", command=import_crm)
     crm_btn.pack(anchor="w", pady=5)
+
+    ctk.CTkLabel(panel, text="Плани кампаній · без відправлення",
+                 font=("Segoe UI", 18, "bold")).pack(anchor="w", pady=(15, 2))
+    campaign_name = entry("Назва кампанії (тема і текст беруться з редактора вище)")
+    campaign_list = ctk.CTkOptionMenu(panel, values=["Кампаній ще немає"])
+    campaign_list.pack(fill="x", pady=6)
+    campaign_ids = {}
+    campaign_info = ctk.CTkLabel(panel, text="Не вибрано", wraplength=700)
+    campaign_info.pack(anchor="w")
+
+    def refresh_campaigns():
+        with closing(connect_db()) as con:
+            init_schema(con)
+            init_campaigns(con)
+            rows = con.execute("SELECT id,name FROM mh_campaigns ORDER BY id DESC LIMIT 100").fetchall()
+        campaign_ids.clear()
+        campaign_ids.update({f"#{r[0]} | {r[1]}": r[0] for r in rows})
+        values = list(campaign_ids) or ["Кампаній ще немає"]
+        campaign_list.configure(values=values)
+        campaign_list.set(values[0])
+        show_campaign()
+
+    def show_campaign(_choice=None):
+        campaign_id = campaign_ids.get(campaign_list.get())
+        if campaign_id is None:
+            campaign_info.configure(text="Не вибрано")
+            return
+        with closing(connect_db()) as con:
+            init_schema(con)
+            init_campaigns(con)
+            stats = campaign_status(con, campaign_id)
+        campaign_info.configure(text=f"У плані: {stats['total']} | Дозволено зараз: {stats['eligible']} | Виключено: {stats['excluded']}")
+
+    def create_campaign():
+        if not messagebox.askyesno("MailHunt", "Зберегти локальний план за поточним фільтром, темою і текстом? Жоден лист не відправиться.", parent=win):
+            return
+        try:
+            with closing(connect_db()) as con:
+                init_schema(con)
+                init_campaigns(con)
+                with con:
+                    _, count = save_campaign(con, campaign_name.get(), subject.get(),
+                                             body.get("1.0", "end-1c"), company_filter.get())
+            refresh_campaigns()
+            messagebox.showinfo("MailHunt", f"План збережено: {count} дозволених адрес.", parent=win)
+        except ValueError as exc:
+            messagebox.showerror("MailHunt", str(exc), parent=win)
+        except Exception:
+            messagebox.showerror("MailHunt", "Не вдалося зберегти план.", parent=win)
+
+    campaign_list.configure(command=show_campaign)
+    ctk.CTkButton(panel, text="Зберегти план кампанії", command=create_campaign).pack(anchor="w", pady=5)
+    ctk.CTkButton(panel, text="Оновити перевірку плану", command=show_campaign).pack(anchor="w", pady=5)
+    refresh_campaigns()
 
     refresh()
     preview_audience()
