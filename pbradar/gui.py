@@ -201,6 +201,9 @@ class App(ctk.CTk):
             fg_color=PANEL_RAISED, hover_color="#315174", text_color=TEXT,
             font=(FONT, 19), command=self.reset_layout)
         self.reset_layout_btn.pack(side="right", padx=(12, 0))
+        from .mailhunt_ui import open_mailhunt
+        ctk.CTkButton(top, text="MailHunt", width=100, height=34,
+                      fg_color=ACCENT, command=lambda: open_mailhunt(self)).pack(side="right", padx=(12, 0))
         self.osm_badge = ctk.CTkLabel(top, text="OSM · перевірка…", text_color=ACCENT,
                                       fg_color=PANEL_RAISED, corner_radius=12, height=34,
                                       font=(FONT, 11, "bold"))
