@@ -4,7 +4,7 @@ from tkinter import messagebox
 import customtkinter as ctk
 
 from .core import connect_db
-from .mailhunt import TEMPLATES, init_schema, save_address, record_permission, suppress, save_draft
+from .mailhunt import TEMPLATES, init_schema, save_address, record_permission, suppress, save_draft, campaign_preview
 
 
 def open_mailhunt(parent, company='', source=''):
@@ -133,4 +133,33 @@ def open_mailhunt(parent, company='', source=''):
     ctk.CTkLabel(panel, text="Останні чернетки").pack(anchor="w", pady=(10, 2))
     history.pack(fill="x")
     ctk.CTkButton(panel, text="Відкрити чернетку", command=restore_draft).pack(anchor="w", pady=8)
+    ctk.CTkLabel(panel, text="Аудиторія кампанії · попередній перегляд",
+                 font=("Segoe UI", 18, "bold")).pack(anchor="w", pady=(15, 2))
+    company_filter = entry("Фільтр за назвою компанії (порожньо = усі)")
+    audience = ctk.CTkTextbox(panel, height=160)
+    audience.pack(fill="x", pady=6)
+    audience.configure(state="disabled")
+
+    def preview_audience():
+        try:
+            with closing(connect_db()) as con:
+                init_schema(con)
+                groups = campaign_preview(con, company_filter.get())
+            labels = {"eligible": "Дозволено маркетинг", "missing_permission": "Без згоди на маркетинг",
+                      "suppressed": "Стоп-лист"}
+            lines = []
+            for key, rows in groups.items():
+                lines.append(f"{labels[key]}: {len(rows)}")
+                lines.extend(f"  {address} — {name}" for address, name in rows[:25])
+                if len(rows) > 25:
+                    lines.append(f"  … ще {len(rows) - 25}")
+            audience.configure(state="normal")
+            audience.delete("1.0", "end")
+            audience.insert("1.0", "\n".join(lines))
+            audience.configure(state="disabled")
+        except Exception as exc:
+            messagebox.showerror("MailHunt", str(exc), parent=win)
+
+    ctk.CTkButton(panel, text="Перевірити аудиторію", command=preview_audience).pack(anchor="w")
     refresh()
+    preview_audience()
