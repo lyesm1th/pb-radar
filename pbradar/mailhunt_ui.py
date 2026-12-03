@@ -250,7 +250,11 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
         if not row:
             refresh()
             return
-        selected_template[0]=None
+        with closing(connect_db()) as con:
+            with con:
+                init_templates(con)
+                link=con.execute("SELECT template_id FROM mh_draft_templates WHERE draft_id=?",(draft_id,)).fetchone()
+        selected_template[0]=link[0] if link else None
         replace_entry(contact_phone, "")
         for widget, value in ((email, row[0]), (subject, row[1]), (company, row[3] or ""),
                               (source, row[4] or ""), (evidence, row[6] or "")):
