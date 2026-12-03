@@ -7,11 +7,13 @@ from .core import connect_db
 from .mailhunt import TEMPLATES, init_schema, save_address, record_permission, suppress, save_draft
 
 
-def open_mailhunt(parent):
+def open_mailhunt(parent, company='', source=''):
     existing = getattr(parent, "_mailhunt_window", None)
     if existing is not None and existing.winfo_exists():
         existing.lift()
         existing.focus_force()
+        if company or source:
+            existing.load_company(company, source)
         return
     win = ctk.CTkToplevel(parent)
     parent._mailhunt_window = win
@@ -32,6 +34,7 @@ def open_mailhunt(parent):
         return e
 
     email = entry("Email одержувача")
+    company_name, source_url = company, source
     company = entry("Компанія")
     source = entry("Джерело контакту (URL або запис CRM)")
     evidence = entry("Підтвердження дозволу (дата, запит або запис CRM)")
@@ -43,6 +46,25 @@ def open_mailhunt(parent):
     body = ctk.CTkTextbox(panel, height=180)
     body.pack(fill="x")
 
+    def replace_entry(widget, value):
+        widget.delete(0, "end")
+        widget.insert(0, value)
+
+    def load_company(name, url, confirm=True):
+        if confirm and any((email.get(), company.get(), source.get(), evidence.get(),
+                            subject.get(), body.get("1.0", "end-1c").strip())):
+            if not messagebox.askyesno("MailHunt", "Замінити поточну незбережену форму?",
+                                       parent=win):
+                return
+        for widget, value in ((email, ""), (company, name), (source, url),
+                              (evidence, ""), (subject, "")):
+            replace_entry(widget, value)
+        permission.set("Не підтверджено")
+        body.delete("1.0", "end")
+
+    win.load_company = load_company
+    load_company(company_name, source_url, confirm=False)
+
     def apply_template(name):
         title, text = TEMPLATES[name]
         subject.delete(0, "end")
@@ -51,16 +73,40 @@ def open_mailhunt(parent):
         body.insert("1.0", text)
 
     ctk.CTkOptionMenu(panel, values=list(TEMPLATES), command=apply_template).pack(anchor="w", pady=8)
-    history = ctk.CTkTextbox(panel, height=125)
+    history = ctk.CTkOptionMenu(panel, values=["Чернеток ще немає"])
+    draft_rows = {}
 
     def refresh():
         with closing(connect_db()) as con:
             init_schema(con)
-            rows = con.execute("SELECT email,subject,created_at FROM mh_drafts ORDER BY id DESC LIMIT 50").fetchall()
-        history.configure(state="normal")
-        history.delete("1.0", "end")
-        history.insert("1.0", "\n".join(f"{r[2]} | {r[0]} | {r[1]}" for r in rows) or "Чернеток ще немає")
-        history.configure(state="disabled")
+            rows = con.execute("SELECT id,email,subject,created_at FROM mh_drafts ORDER BY id DESC LIMIT 50").fetchall()
+        draft_rows.clear()
+        draft_rows.update({f"#{r[0]} | {r[1]} | {r[2]}": r[0] for r in rows})
+        values = list(draft_rows) or ["Чернеток ще немає"]
+        history.configure(values=values)
+        history.set(values[0])
+
+    def restore_draft():
+        draft_id = draft_rows.get(history.get())
+        if draft_id is None:
+            return
+        if not messagebox.askyesno("MailHunt", "Відкрити збережену чернетку замість поточної форми?", parent=win):
+            return
+        with closing(connect_db()) as con:
+            init_schema(con)
+            row = con.execute("""SELECT d.email,d.subject,d.body,a.company,a.source,a.basis,a.evidence
+                FROM mh_drafts d LEFT JOIN mh_addresses a ON a.email=d.email WHERE d.id=?""",
+                (draft_id,)).fetchone()
+        if not row:
+            refresh()
+            return
+        for widget, value in ((email, row[0]), (subject, row[1]), (company, row[3] or ""),
+                              (source, row[4] or ""), (evidence, row[6] or "")):
+            replace_entry(widget, value)
+        permission.set(next((label for label, basis in choices.items() if basis == row[5]),
+                            "Не підтверджено"))
+        body.delete("1.0", "end")
+        body.insert("1.0", row[2])
 
     def action(kind):
         try:
@@ -82,8 +128,9 @@ def open_mailhunt(parent):
     buttons = ctk.CTkFrame(panel, fg_color="transparent")
     buttons.pack(fill="x", pady=6)
     for title, kind in [("Зберегти контакт", "contact"), ("Записати дозвіл", "permission"),
-                        ("Зберегти чернетку", "draft"), ("Стоп-лист", "suppress")]:
+                        ("Зберегти нову чернетку", "draft"), ("Стоп-лист", "suppress")]:
         ctk.CTkButton(buttons, text=title, width=130, command=lambda k=kind: action(k)).pack(side="left", padx=3)
     ctk.CTkLabel(panel, text="Останні чернетки").pack(anchor="w", pady=(10, 2))
     history.pack(fill="x")
+    ctk.CTkButton(panel, text="Відкрити чернетку", command=restore_draft).pack(anchor="w", pady=8)
     refresh()
