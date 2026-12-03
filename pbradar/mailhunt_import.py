@@ -4,7 +4,7 @@ from __future__ import annotations
 import csv
 from collections import Counter
 
-from .mailhunt import normalize_email, save_address
+from .mailhunt import normalize_email, save_address, record_permission
 
 
 def import_rows(con, rows):
@@ -59,3 +59,50 @@ def bitrix_rows(api, manager_id):
                 if isinstance(item, dict) and item.get("VALUE"):
                     yield {"email": item["VALUE"], "company": name,
                            "source": f"Bitrix24 {kind} #{row.get('ID', '')}"}
+
+
+def consent_csv_rows(file):
+    """Explicit consent records from an authorized source, never a scraped list."""
+    sample = file.read(4096)
+    file.seek(0)
+    try:
+        dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
+    except csv.Error:
+        dialect = "excel"
+    reader = csv.DictReader(file, dialect=dialect)
+    names = {str(n).strip().casefold(): n for n in (reader.fieldnames or [])}
+    if not {"email","consent","evidence"}.issubset(names):
+        raise ValueError("Потрібні колонки email, consent, evidence")
+    for row in reader:
+        yield {key:str(row.get(names.get(key,"")) or "").strip()
+               for key in ("email","consent","evidence")}
+
+
+def import_consents(con, rows):
+    """Add only explicit opt-in with evidence to existing local addresses.
+    Never re-subscribe a blocked contact or create a new address.
+    """
+    counts = Counter(confirmed=0, blocked=0, missing=0, invalid=0, duplicate=0)
+    seen = set()
+    for row in rows:
+        try:
+            address = normalize_email(row["email"])
+        except (KeyError,ValueError):
+            counts["invalid"] += 1
+            continue
+        if row.get("consent") != "marketing_opt_in" or not row.get("evidence","").strip():
+            counts["invalid"] += 1
+            continue
+        if address.casefold() in seen:
+            counts["duplicate"] += 1
+            continue
+        seen.add(address.casefold())
+        if not con.execute("SELECT 1 FROM mh_addresses WHERE email=?",(address,)).fetchone():
+            counts["missing"] += 1
+            continue
+        if con.execute("SELECT 1 FROM mh_suppression WHERE email=?",(address,)).fetchone():
+            counts["blocked"] += 1
+            continue
+        record_permission(con,address,"marketing_opt_in",row["evidence"])
+        counts["confirmed"] += 1
+    return dict(counts)
