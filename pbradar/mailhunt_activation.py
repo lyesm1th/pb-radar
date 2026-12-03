@@ -122,3 +122,23 @@ def schedule_campaign(con,campaign_id,api,list_id,sender,reply,organization,conf
     with con:
         con.execute("UPDATE mh_activations SET status='accepted',remote_id=? WHERE campaign_id=?",(remote,campaign_id))
     return remote
+
+
+def cancel_campaign(con,api,campaign_id):
+    row=con.execute("SELECT remote_id,status FROM mh_activations WHERE campaign_id=?",(campaign_id,)).fetchone()
+    if not row or not row[0] or row[1] not in ("accepted","cancel_unknown"):
+        raise ValueError("Немає активованої кампанії з відомим ID")
+    remote=row[0]
+    with con:
+        con.execute("UPDATE mh_activations SET status='cancel_unknown' WHERE campaign_id=?",(campaign_id,))
+    try:
+        response=api._session.put(BASE_URL+f"/emailCampaigns/{remote}/status",
+            json={"status":"cancel"},headers={"api-key":api._key,"Accept":"application/json"},
+            timeout=(5,20),allow_redirects=False)
+        if response.status_code!=204:
+            raise ValueError()
+    except Exception:
+        raise BrevoError("Скасування не підтверджено. Негайно перевірте статус у Brevo.") from None
+    with con:
+        con.execute("UPDATE mh_activations SET status='cancelled' WHERE campaign_id=?",(campaign_id,))
+    return remote
