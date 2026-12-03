@@ -4,7 +4,7 @@ import queue
 import threading
 from pathlib import Path
 from tkinter import messagebox, filedialog
-import customtkinter as ctk
+from . import mailhunt_theme as ctk
 
 from .core import connect_db, read_setting, write_setting
 from .mailhunt_secrets import SETTING, seal_key, unseal_key
@@ -28,14 +28,32 @@ def open_mailhunt(parent, company='', source=''):
     win = ctk.CTkToplevel(parent)
     parent._mailhunt_window = win
     win.title("LeadHunt · MailHunt")
-    win.geometry("920x800")
-    win.minsize(700, 650)
+    win.configure(fg_color=ctk.BG)
+    win.geometry("1120x820")
+    win.minsize(850, 650)
     if getattr(parent, "window_icon", None):
         win.after(300, lambda: win.winfo_exists() and win.iconphoto(False, parent.window_icon))
-    panel = ctk.CTkScrollableFrame(win)
-    panel.pack(fill="both", expand=True, padx=18, pady=18)
-    ctk.CTkLabel(panel, text="MailHunt", font=("Segoe UI", 26, "bold")).pack(anchor="w")
-    ctk.CTkLabel(panel, text="Локальні чернетки · Brevo після перевірок", text_color="#f4bc65").pack(anchor="w")
+    header = ctk.CTkFrame(win, fg_color="transparent")
+    header.pack(fill="x", padx=24, pady=(16,8))
+    if getattr(parent,"brand_logo",None):
+        ctk.CTkLabel(header,text="",image=parent.brand_logo).pack(side="left",padx=(0,18))
+    heading = ctk.CTkFrame(header,fg_color="transparent")
+    heading.pack(side="left",fill="x")
+    ctk.CTkLabel(heading,text="MailHunt",font=(ctk.FONT,27,"bold")).pack(anchor="w")
+    ctk.CTkLabel(heading,text="Поштовий модуль LeadHunt",text_color=ctk.MUTED).pack(anchor="w")
+    ctk.CTkLabel(header,text="BETA",text_color="#f4bc65",fg_color=ctk.PANEL_RAISED,corner_radius=8,
+                 width=65,height=30,font=(ctk.FONT,11,"bold")).pack(side="right")
+
+    tabs=ctk.CTkTabview(win,corner_radius=12,height=600)
+    tabs.pack(fill="both",expand=True,padx=20,pady=(0,16))
+    panes={}
+    for name in ("Контакти","Кампанії","Статистика","Налаштування"):
+        tabs.add(name)
+        pane=ctk.CTkScrollableFrame(tabs.tab(name))
+        pane.pack(fill="both",expand=True,padx=8,pady=8)
+        panes[name]=pane
+    panel=panes["Налаштування"]
+    tabs.set("Налаштування")
 
     def entry(label):
         ctk.CTkLabel(panel, text=label).pack(anchor="w", pady=(8, 2))
@@ -144,6 +162,8 @@ def open_mailhunt(parent, company='', source=''):
     from .mailhunt_test_ui import build_self_test
     build_self_test(win, panel)
 
+    panel=panes["Контакти"]
+    ctk.CTkLabel(panel,text="Контакт та індивідуальний лист",font=(ctk.FONT,20,"bold")).pack(anchor="w",pady=8)
     email = entry("Email одержувача")
     company_name, source_url = company, source
     company = entry("Компанія")
@@ -173,8 +193,10 @@ def open_mailhunt(parent, company='', source=''):
         permission.set("Не підтверджено")
         body.delete("1.0", "end")
 
-    win.load_company = load_company
+    win.load_company = lambda name,url: (tabs.set("Контакти"), load_company(name,url))
     load_company(company_name, source_url, confirm=False)
+    if company_name or source_url:
+        tabs.set("Контакти")
 
     def apply_template(name):
         title, text = TEMPLATES[name]
@@ -365,9 +387,22 @@ def open_mailhunt(parent, company='', source=''):
     crm_btn = ctk.CTkButton(panel, text="Імпорт моїх контактів Bitrix24", command=import_crm)
     crm_btn.pack(anchor="w", pady=5)
 
+    panel=panes["Кампанії"]
     ctk.CTkLabel(panel, text="Плани кампаній · локальний редактор",
                  font=("Segoe UI", 18, "bold")).pack(anchor="w", pady=(15, 2))
-    campaign_name = entry("Назва кампанії (тема і текст беруться з редактора вище)")
+    campaign_name = entry("Назва кампанії")
+    campaign_subject = entry("Тема кампанії")
+    ctk.CTkLabel(panel,text="Текст кампанії").pack(anchor="w",pady=(8,2))
+    campaign_body=ctk.CTkTextbox(panel,height=180)
+    campaign_body.pack(fill="x")
+    def apply_campaign_template(name):
+        if (campaign_subject.get() or campaign_body.get("1.0","end-1c").strip()) and not messagebox.askyesno("MailHunt","Замінити текст кампанії шаблоном?",parent=win):
+            return
+        title,text=TEMPLATES[name]
+        replace_entry(campaign_subject,title)
+        campaign_body.delete("1.0","end")
+        campaign_body.insert("1.0",text)
+    ctk.CTkOptionMenu(panel,values=list(TEMPLATES),command=apply_campaign_template).pack(anchor="w",pady=8)
     campaign_list = ctk.CTkOptionMenu(panel, values=["Кампаній ще немає"])
     campaign_list.pack(fill="x", pady=6)
     campaign_ids = {}
@@ -405,8 +440,8 @@ def open_mailhunt(parent, company='', source=''):
                 init_schema(con)
                 init_campaigns(con)
                 with con:
-                    _, count = save_campaign(con, campaign_name.get(), subject.get(),
-                                             body.get("1.0", "end-1c"), company_filter.get())
+                    _, count = save_campaign(con, campaign_name.get(), campaign_subject.get(),
+                                             campaign_body.get("1.0", "end-1c"), company_filter.get())
             refresh_campaigns()
             messagebox.showinfo("MailHunt", f"План збережено: {count} дозволених адрес.", parent=win)
         except ValueError as exc:
@@ -438,12 +473,12 @@ def open_mailhunt(parent, company='', source=''):
                 init_schema(con)
                 init_campaigns(con)
                 item = get_campaign(con, cid)
-            for widget, value in ((campaign_name,item["name"]), (subject,item["subject"]),
+            for widget, value in ((campaign_name,item["name"]), (campaign_subject,item["subject"]),
                                   (company_filter,item["company_filter"]), (cta_label,item["cta_label"]),
                                   (cta_url,item["cta_url"]), (scheduled,item["scheduled_utc"])):
                 replace_entry(widget,value)
-            body.delete("1.0","end")
-            body.insert("1.0",item["body"])
+            campaign_body.delete("1.0","end")
+            campaign_body.insert("1.0",item["body"])
             preview_audience()
         except Exception as exc:
             messagebox.showerror("MailHunt", str(exc), parent=win)
@@ -457,7 +492,7 @@ def open_mailhunt(parent, company='', source=''):
                 init_schema(con)
                 init_campaigns(con)
                 with con:
-                    save_details(con,cid,campaign_name.get(),subject.get(),body.get("1.0","end-1c"),
+                    save_details(con,cid,campaign_name.get(),campaign_subject.get(),campaign_body.get("1.0","end-1c"),
                                  cta_label.get(),cta_url.get(),scheduled.get())
             refresh_campaigns()
             selection = next((label for label, value in campaign_ids.items() if value == cid), None)
@@ -566,10 +601,28 @@ def open_mailhunt(parent, company='', source=''):
     sync_btn.pack(anchor="w",pady=5)
     ctk.CTkButton(panel,text="Симуляція черги кампанії",command=dry_run).pack(anchor="w",pady=5)
 
+    stats=panes["Статистика"]
+    ctk.CTkLabel(stats,text="Статистика кампаній Brevo",font=(ctk.FONT,20,"bold")).pack(anchor="w",pady=8)
+    stats_list=ctk.CTkOptionMenu(stats,values=["Кампаній ще немає"])
+    stats_list.pack(fill="x",pady=6)
+    def refresh_stats():
+        labels=list(campaign_ids) or ["Кампаній ще немає"]
+        old=stats_list.get()
+        stats_list.configure(values=labels)
+        stats_list.set(old if old in labels else labels[0])
+    def selected_stats_campaign():
+        cid=campaign_ids.get(stats_list.get())
+        if cid is None:
+            raise ValueError("Виберіть кампанію у списку")
+        return cid
+    ctk.CTkButton(stats,text="Оновити список кампаній",command=refresh_stats).pack(anchor="w",pady=5)
+    tabs.configure(command=lambda: refresh_stats() if tabs.get()=="Статистика" else None)
+
     from .mailhunt_marketing_ui import build_marketing_export
-    build_marketing_export(win, panel, selected_campaign)
+    build_marketing_export(win, panel, selected_campaign, panes["Статистика"], selected_stats_campaign)
 
     refresh_campaigns()
+    refresh_stats()
 
     refresh()
     preview_audience()
