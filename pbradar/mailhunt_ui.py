@@ -2,11 +2,13 @@
 from contextlib import closing
 import queue
 import threading
-from tkinter import messagebox
+from tkinter import messagebox, filedialog
 import customtkinter as ctk
 
 from .core import connect_db, read_setting, write_setting
 from .mailhunt_secrets import SETTING, seal_key, unseal_key
+from .mailhunt_import import import_rows, csv_rows, bitrix_rows
+from .bitrix_sync import Bitrix, unseal
 from .mailhunt_brevo import BrevoClient, BrevoError
 from .mailhunt import TEMPLATES, init_schema, save_address, record_permission, suppress, save_draft, campaign_preview
 
@@ -263,5 +265,78 @@ def open_mailhunt(parent, company='', source=''):
             messagebox.showerror("MailHunt", str(exc), parent=win)
 
     ctk.CTkButton(panel, text="Перевірити аудиторію", command=preview_audience).pack(anchor="w")
+
+    def import_csv():
+        path = filedialog.askopenfilename(parent=win, filetypes=[("CSV", "*.csv")])
+        if not path:
+            return
+        try:
+            with open(path, encoding="utf-8-sig", newline="") as stream:
+                rows = list(csv_rows(stream))
+            if not messagebox.askyesno("MailHunt", f"Імпортувати локально {len(rows)} рядків? Згода на розсилку не додається.", parent=win):
+                return
+            with closing(connect_db()) as con:
+                init_schema(con)
+                with con:
+                    counts = import_rows(con, rows)
+            preview_audience()
+            messagebox.showinfo("MailHunt", f"Нових: {counts['imported']} | Наявних: {counts['existing']} | Некоректних: {counts['invalid']}", parent=win)
+        except Exception:
+            messagebox.showerror("MailHunt", "Не вдалося імпортувати CSV. Перевірте кодування UTF-8 та колонку email.", parent=win)
+
+    crm_results = queue.Queue()
+
+    def import_crm():
+        if not messagebox.askyesno("MailHunt", "Зчитати контакти та компанії, призначені користувачу збереженого вебхука Bitrix24? Дані залишаться локально; CRM не змінюється.", parent=win):
+            return
+        crm_btn.configure(state="disabled")
+
+        def work():
+            api = None
+            try:
+                with closing(connect_db()) as con:
+                    encrypted = read_setting(con, "bitrix_webhook_dpapi", "")
+                if not encrypted:
+                    crm_results.put(("error", "Спочатку налаштуйте Bitrix24 у LeadHunt."))
+                    return
+                api = Bitrix(unseal(encrypted))
+                manager = api.profile()["ID"]
+                rows = list(bitrix_rows(api, manager))
+                crm_results.put(("ok", rows))
+            except Exception:
+                crm_results.put(("error", "Не вдалося отримати повний список із Bitrix24. Нічого не імпортовано."))
+            finally:
+                if api is not None:
+                    api.session.close()
+
+        threading.Thread(target=work, daemon=True).start()
+        win.after(120, poll_crm)
+
+    def poll_crm():
+        try:
+            kind, data = crm_results.get_nowait()
+        except queue.Empty:
+            win.after(120, poll_crm)
+            return
+        crm_btn.configure(state="normal")
+        if kind == "error":
+            messagebox.showerror("MailHunt", data, parent=win)
+            return
+        if not messagebox.askyesno("MailHunt", f"Отримано {len(data)} email-записів. Зберегти локально без автоматичного надання згоди?", parent=win):
+            return
+        try:
+            with closing(connect_db()) as con:
+                init_schema(con)
+                with con:
+                    counts = import_rows(con, data)
+            preview_audience()
+            messagebox.showinfo("MailHunt", f"Нових: {counts['imported']} | Наявних: {counts['existing']} | Некоректних: {counts['invalid']}", parent=win)
+        except Exception:
+            messagebox.showerror("MailHunt", "Не вдалося зберегти імпорт.", parent=win)
+
+    ctk.CTkButton(panel, text="Імпорт CSV", command=import_csv).pack(anchor="w", pady=5)
+    crm_btn = ctk.CTkButton(panel, text="Імпорт моїх контактів Bitrix24", command=import_crm)
+    crm_btn.pack(anchor="w", pady=5)
+
     refresh()
     preview_audience()
