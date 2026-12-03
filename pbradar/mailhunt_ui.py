@@ -313,7 +313,7 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
     def use_crm_contact(row):
         from .core import parse_ua_phones
         phones=parse_ua_phones(" ".join(row["phones"]))
-        if not load_company(row["company"] or row["person"] or row["title"], f\'Bitrix24 {row["kind"]} #{row["entity_id"]}\', phones[0] if phones else ""):
+        if not load_company(row["company"] or row["person"] or row["title"], "Bitrix24 {} #{}".format(row["kind"],row["entity_id"]), phones[0] if phones else ""):
             return
         replace_entry(email,row["email"])
         tabs.set("Контакти")
