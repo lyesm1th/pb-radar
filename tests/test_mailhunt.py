@@ -2,7 +2,7 @@ import sqlite3
 import unittest
 
 from pbradar.mailhunt import (init_schema, save_address, normalize_email, record_permission,
-                              eligible, suppress, save_draft)
+                              eligible, suppress, save_draft, campaign_preview)
 
 
 class MailHuntTests(unittest.TestCase):
@@ -45,6 +45,20 @@ class MailHuntTests(unittest.TestCase):
         save_address(self.con, "OFFICE@EXAMPLE.COM", "Updated")
         self.assertTrue(eligible(self.con, self.email, marketing=True))
         self.assertEqual(self.con.execute("SELECT COUNT(*) FROM mh_addresses").fetchone()[0], 1)
+
+    def test_campaign_preview_excludes_request_only_and_suppressed(self):
+        record_permission(self.con, self.email, "requested_reply", "Requested materials")
+        allowed = save_address(self.con, "yes@example.com", "Builder")
+        record_permission(self.con, allowed, "marketing_opt_in", "Consent")
+        blocked = save_address(self.con, "no@example.com", "Builder")
+        record_permission(self.con, blocked, "marketing_opt_in", "Consent")
+        suppress(self.con, blocked, "Unsubscribed")
+        result = campaign_preview(self.con)
+        self.assertEqual(result["eligible"], [(allowed, "Builder")])
+        self.assertEqual(result["suppressed"], [(blocked, "Builder")])
+        self.assertEqual(result["missing_permission"], [(self.email, "Example")])
+        self.assertEqual(campaign_preview(self.con, "builder")["missing_permission"], [])
+        self.assertEqual(campaign_preview(self.con, "%")["eligible"], [])
 
 
 if __name__ == "__main__":
