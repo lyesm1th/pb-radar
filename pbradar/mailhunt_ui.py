@@ -2,13 +2,15 @@
 from contextlib import closing
 import queue
 import threading
+from pathlib import Path
 from tkinter import messagebox, filedialog
 import customtkinter as ctk
 
 from .core import connect_db, read_setting, write_setting
 from .mailhunt_secrets import SETTING, seal_key, unseal_key
 from .mailhunt_import import import_rows, csv_rows, bitrix_rows
-from .mailhunt_campaigns import init_campaigns, save_campaign, campaign_status
+from .mailhunt_campaigns import (init_campaigns, save_campaign, campaign_status,
+                                 get_campaign, save_details, preview_html, readiness)
 from .bitrix_sync import Bitrix, unseal
 from .mailhunt_brevo import BrevoClient, BrevoError
 from .mailhunt import TEMPLATES, init_schema, save_address, record_permission, suppress, save_draft, campaign_preview
@@ -391,6 +393,93 @@ def open_mailhunt(parent, company='', source=''):
     campaign_list.configure(command=show_campaign)
     ctk.CTkButton(panel, text="Зберегти план кампанії", command=create_campaign).pack(anchor="w", pady=5)
     ctk.CTkButton(panel, text="Оновити перевірку плану", command=show_campaign).pack(anchor="w", pady=5)
+    cta_label = entry("Текст кнопки (необов’язково)")
+    cta_url = entry("Посилання кнопки на wisniowski.pl.ua")
+    scheduled = entry("Запланований час ISO 8601 (наприклад 2026-12-10T10:00+02:00)")
+    ctk.CTkLabel(panel, text="Розклад лише локальний. Автоматичного відправлення немає.",
+                 text_color="#f4bc65", wraplength=700).pack(anchor="w", pady=6)
+
+    def selected_campaign():
+        cid = campaign_ids.get(campaign_list.get())
+        if cid is None:
+            raise ValueError("Виберіть збережену кампанію")
+        return cid
+
+    def open_campaign():
+        try:
+            cid = selected_campaign()
+            if not messagebox.askyesno("MailHunt", "Завантажити збережений текст кампанії замість поточної форми?", parent=win):
+                return
+            with closing(connect_db()) as con:
+                init_schema(con)
+                init_campaigns(con)
+                item = get_campaign(con, cid)
+            for widget, value in ((campaign_name,item["name"]), (subject,item["subject"]),
+                                  (company_filter,item["company_filter"]), (cta_label,item["cta_label"]),
+                                  (cta_url,item["cta_url"]), (scheduled,item["scheduled_utc"])):
+                replace_entry(widget,value)
+            body.delete("1.0","end")
+            body.insert("1.0",item["body"])
+            preview_audience()
+        except Exception as exc:
+            messagebox.showerror("MailHunt", str(exc), parent=win)
+
+    def update_campaign():
+        try:
+            cid = selected_campaign()
+            if not messagebox.askyesno("MailHunt", "Оновити вибрану кампанію? Початковий список адрес не зміниться.", parent=win):
+                return
+            with closing(connect_db()) as con:
+                init_schema(con)
+                init_campaigns(con)
+                with con:
+                    save_details(con,cid,campaign_name.get(),subject.get(),body.get("1.0","end-1c"),
+                                 cta_label.get(),cta_url.get(),scheduled.get())
+            refresh_campaigns()
+            selection = next((label for label, value in campaign_ids.items() if value == cid), None)
+            if selection:
+                campaign_list.set(selection)
+            show_campaign()
+            messagebox.showinfo("MailHunt","Збережено. Відправлення вимкнено.",parent=win)
+        except Exception as exc:
+            messagebox.showerror("MailHunt",str(exc),parent=win)
+
+    def export_preview():
+        try:
+            cid = selected_campaign()
+            with closing(connect_db()) as con:
+                init_schema(con)
+                init_campaigns(con)
+                html = preview_html(get_campaign(con,cid))
+            path = filedialog.asksaveasfilename(parent=win,defaultextension=".html",
+                                                filetypes=[("HTML","*.html")],initialfile="mailhunt-preview.html")
+            if path:
+                Path(path).write_text(html,encoding="utf-8")
+                messagebox.showinfo("MailHunt","Локальний HTML-перегляд збережено. Не призначений для розсилки.",parent=win)
+        except Exception as exc:
+            messagebox.showerror("MailHunt",str(exc),parent=win)
+
+    def check_readiness():
+        try:
+            cid = selected_campaign()
+            with closing(connect_db()) as con:
+                init_schema(con)
+                init_campaigns(con)
+                state = readiness(con,cid)
+            lines = [f"Дозволено: {state['eligible']} / {state['total']}",
+                     "Заплановано UTC: " + (state["scheduled_utc"] or "не задано"),
+                     "Час настав: " + ("так" if state["due"] else "ні")]
+            lines.extend(state["blockers"])
+            messagebox.showinfo("MailHunt", "\n".join(lines),parent=win)
+        except Exception as exc:
+            messagebox.showerror("MailHunt",str(exc),parent=win)
+
+    for label, callback in (("Відкрити план у редакторі",open_campaign),
+                            ("Зберегти зміни та розклад",update_campaign),
+                            ("Експортувати HTML-перегляд",export_preview),
+                            ("Перевірити готовність",check_readiness)):
+        ctk.CTkButton(panel,text=label,command=callback).pack(anchor="w",pady=5)
+
     refresh_campaigns()
 
     refresh()
