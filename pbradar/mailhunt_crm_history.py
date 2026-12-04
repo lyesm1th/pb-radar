@@ -25,8 +25,8 @@ def sync_draft(con,api,draft):
         FROM mh_gmail_individual g JOIN mh_drafts d ON d.id=g.draft_id
         JOIN mh_draft_templates dt ON dt.draft_id=d.id
         LEFT JOIN mh_templates t ON t.id=dt.template_id
-        JOIN mh_template_delivery td ON td.draft_id=d.id
-        WHERE g.draft_id=? AND g.status='accepted' AND td.status='accepted'""",(draft,)).fetchone()
+        JOIN mh_crm_history h ON h.draft_id=d.id
+        WHERE g.draft_id=? AND g.status='accepted'""",(draft,)).fetchone()
     if not row or not row[2]: return "not_accepted"
     sender,email,mid,created,subject,body,campaign=row
     email=normalize_email(email)
