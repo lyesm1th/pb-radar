@@ -62,22 +62,31 @@ def work_rows(con,only_work=False):
         for row in rows: row["last_email"]=history.get(row["email"].casefold(),"")
     return rows
 
-def review_batch(con,addresses,template_id):
+def review_batch(con,addresses,template_id,repeat_approved=None):
+    repeat_approved=repeat_approved or {}
     addresses=unique_addresses(addresses)
     if not 1<=len(addresses)<=30:
         raise ValueError("Виберіть від 1 до 30 адрес")
     row=con.execute("SELECT subject,body FROM mh_templates WHERE id=?",(template_id,)).fetchone()
     if not row: raise ValueError("Шаблон не знайдено")
-    ready=[]; excluded=[]
+    ready=[]; excluded=[]; repeat_candidates={}; approved={}
     for email in addresses:
         if not con.execute("SELECT 1 FROM mh_work_email WHERE email=?",(email,)).fetchone():
             excluded.append((email,"Не в роботі")); continue
         if not eligible(con,email,marketing=True):
             excluded.append((email,"Немає згоди або стоп-лист")); continue
-        if con.execute("SELECT 1 FROM mh_template_delivery WHERE email=? AND template_id=?",(email,template_id)).fetchone():
-            excluded.append((email,"Шаблон уже передавався")); continue
+        previous=con.execute("SELECT draft_id,status FROM mh_template_delivery WHERE email=? AND template_id=?",(email,template_id)).fetchone()
+        if previous:
+            if previous[1]!="accepted":
+                excluded.append((email,"Попереднє відправлення не підтверджено")); continue
+            repeat_candidates[email]=previous[0]
+            if repeat_approved.get(email)!=previous[0]:
+                excluded.append((email,"Шаблон уже передавався")); continue
+            approved[email]=previous[0]
+        elif email in repeat_approved:
+            excluded.append((email,"Історія змінилася; оновіть перегляд")); continue
         stored=con.execute("SELECT email FROM mh_addresses WHERE email=?",(email,)).fetchone()
         ready.append(stored[0])
     files=read_files(con,"template",template_id)
     logo=read_logo(con)
-    return dict(template_id=template_id,subject=row[0],body=row[1],ready=ready,excluded=excluded,files=files,logo=logo,file_signature=signature(files+([logo] if logo else [])))
+    return dict(template_id=template_id,subject=row[0],body=row[1],ready=ready,excluded=excluded,repeat_candidates=repeat_candidates,repeat_approved=approved,files=files,logo=logo,file_signature=signature(files+([logo] if logo else [])))
