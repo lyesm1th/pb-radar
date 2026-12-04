@@ -45,9 +45,15 @@ def link_draft(con,draft_id,key):
         con.execute("INSERT INTO mh_draft_templates VALUES(?,?)",(draft_id,key))
 
 
-def reserve_template(con,draft_id,email):
+def reserve_template(con,draft_id,email,repeat_previous=None):
     row=con.execute("SELECT template_id FROM mh_draft_templates WHERE draft_id=?",(draft_id,)).fetchone()
     if not row:
+        return
+    if repeat_previous is not None:
+        changed=con.execute("""UPDATE mh_template_delivery SET draft_id=?,status='pending',updated_at=?
+            WHERE email=? AND template_id=? AND draft_id=? AND status='accepted'""",
+            (draft_id,now(),normalize_email(email),row[0],repeat_previous)).rowcount
+        if changed!=1: raise ValueError("Історія відправлення змінилася")
         return
     try:
         con.execute("INSERT INTO mh_template_delivery VALUES(?,?,?,'pending',?)",
