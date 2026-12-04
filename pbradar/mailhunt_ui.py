@@ -263,7 +263,7 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
                 init_schema(con)
                 with con: report=import_consents(con,rows)
             refresh_contacts()
-            messagebox.showinfo("MailHunt",f"Підтверджено: {report[\'confirmed\']} · стоп-лист: {report[\'blocked\']} · немає у базі: {report[\'missing\']} · некоректні: {report[\'invalid\']}",parent=win)
+            messagebox.showinfo("MailHunt",f"Підтверджено: {report['confirmed']} · стоп-лист: {report['blocked']} · немає у базі: {report['missing']} · некоректні: {report['invalid']}",parent=win)
         except (OSError,ValueError):
             messagebox.showerror("MailHunt","Не вдалося імпортувати підтвердження. Потрібен CSV з email, consent, evidence.",parent=win)
     ctk.CTkButton(panes["Контакти"],text="Імпорт підтверджених згод CSV",command=import_consent_file).pack(anchor="w",pady=5)
