@@ -67,14 +67,33 @@ class BitrixTests(unittest.TestCase):
         plan = proposal(api, row, "7")
         self.assertEqual(api.writes, [])
         self.assertEqual(apply(api, row, "7", plan), 12)
-        update = api.writes[0][1]["fields"]
+        update = next(p["fields"] for m,p in api.writes if m=="crm.lead.update")
         self.assertEqual(update["COMPANY_TITLE"], row["name"])
         self.assertEqual(update["TITLE"], row["name"])
         self.assertEqual(update["ASSIGNED_BY_ID"], 7)
         self.assertEqual("Запросили КП", api.comments[0]["COMMENT"])
-        self.assertEqual(api.writes[-1][1]["responsibleId"], 7)
-        self.assertTrue(api.writes[-1][1]["deadline"].startswith("2027-01-12T18:00:00"))
+        self.assertEqual(next(p["responsibleId"] for m,p in api.writes if m=="crm.activity.todo.add"), 7)
+        self.assertTrue(next(p["deadline"] for m,p in api.writes if m=="crm.activity.todo.add").startswith("2027-01-12T18:00:00"))
         self.assertNotIn("crm.lead.add", [m for m, _ in api.writes])
+
+    def test_timeline_denial_does_not_mutate_existing_lead(self):
+        class Denied(FakeAPI):
+            def rows(self, method, **params):
+                if method == "crm.timeline.comment.list":
+                    raise SyncError("ACCESS_DENIED")
+                return super().rows(method, **params)
+        api = Denied()
+        row = sample()
+        with self.assertRaisesRegex(SyncError, "Лід #12"):
+            apply(api, row, "7", proposal(api, row, "7"))
+        self.assertEqual(api.writes, [])
+
+    def test_reassignment_is_last(self):
+        api = FakeAPI()
+        row = sample()
+        apply(api, row, "7", proposal(api, row, "7"))
+        self.assertEqual([m for m, _ in api.writes],
+                         ["crm.timeline.comment.add", "crm.activity.todo.add", "crm.lead.update"])
 
     def test_retry_does_not_duplicate_comment_or_active_followup(self):
         api = FakeAPI()
@@ -165,13 +184,13 @@ class BitrixTests(unittest.TestCase):
         plan = proposal(api, row, target)
         self.assertIn("TITLE", plan["conflicts"])
         apply(api, row, target, plan)
-        fields = api.writes[0][1]["fields"]
+        fields = next(p["fields"] for m,p in api.writes if m=="crm.lead.update")
         self.assertEqual(fields["ASSIGNED_BY_ID"], 9)
         self.assertEqual(fields["TITLE"], "Проєкт готелю")
         self.assertEqual(fields["NAME"], "Олена")
         self.assertEqual(fields["LAST_NAME"], "Тест")
         self.assertEqual(fields["POST"], "Архітектор")
-        self.assertEqual(api.writes[-1][1]["responsibleId"], 9)
+        self.assertEqual(next(p["responsibleId"] for m,p in api.writes if m=="crm.activity.todo.add"), 9)
 
     def test_empty_fields_do_not_clear_crm(self):
         api = FakeAPI()
