@@ -125,9 +125,13 @@ def build_gmail_draft_send(win,panel,get_draft_id):
                 init_schema(con)
                 row=con.execute("SELECT email,subject,body FROM mh_drafts WHERE id=?",(draft_id,)).fetchone()
                 encrypted=read_setting(con,SETTING,"")
+                from .mailhunt_attachments import read_files,describe_files,signature
+                files=read_files(con,"draft",draft_id)
+                logos=read_files(con,"draft_logo",draft_id)
             if not row or not encrypted:
                 raise ValueError("Виберіть чернетку та підключіть Gmail")
             reviewed=tuple(row)
+            reviewed_files=signature(files+logos)
         except Exception as exc:
             messagebox.showerror("MailHunt",str(exc),parent=win)
             return
@@ -140,7 +144,7 @@ def build_gmail_draft_send(win,panel,get_draft_id):
         ctk.CTkLabel(review,text="Тема: "+reviewed[1],wraplength=640).pack(anchor="w",padx=16)
         preview=ctk.CTkTextbox(review)
         preview.pack(fill="both",expand=True,padx=16,pady=8)
-        preview.insert("1.0",reviewed[2])
+        preview.insert("1.0",reviewed[2]+"\n\n"+describe_files(files,logos[0] if logos else None))
         preview.configure(state="disabled")
 
         def approve():
@@ -154,7 +158,7 @@ def build_gmail_draft_send(win,panel,get_draft_id):
                     with closing(connect_db()) as con:
                         init_schema(con)
                         init_individual_log(con)
-                        mid=send_requested_draft(con,creds,expected,draft_id,reviewed)
+                        mid=send_requested_draft(con,creds,expected,draft_id,reviewed,reviewed_files=reviewed_files)
                     results.put(("ok","Google прийняв лист: "+mid))
                 except Exception as exc:
                     results.put(("error","Лист не підтверджено. Перевірте дозвіл, стоп-лист, авторизацію та Надіслані Gmail."))

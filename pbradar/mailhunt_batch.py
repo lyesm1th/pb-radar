@@ -11,6 +11,7 @@ from .mailhunt_gmail import account_email,SENDER_NAME
 from .mailhunt_optout import sync_one
 from .mailhunt_workflow import review_batch
 from .mailhunt_crm_history import init_crm_history
+from .mailhunt_attachments import attach,save_files
 
 UNSUBSCRIBE_LABEL="Відписатись від маркетингових повідомлень"
 
@@ -48,7 +49,7 @@ def send_reviewed_batch(con,credentials,sender,review,client,session=None):
     key=review["template_id"]
     if not addresses or len(addresses)>30: raise ValueError("Немає погоджених адрес")
     current=review_batch(con,addresses,key)
-    if (current["subject"],current["body"])!=(review["subject"],review["body"]):
+    if (current["subject"],current["body"],current["file_signature"])!=(review["subject"],review["body"],review.get("file_signature",())):
         raise ValueError("Шаблон змінився. Повторіть перегляд")
     own=session is None
     session=session or AuthorizedSession(credentials)
@@ -63,7 +64,7 @@ def send_reviewed_batch(con,credentials,sender,review,client,session=None):
             if blocked or not eligible(con,email,marketing=True):
                 results.append((email,"Виключено")); continue
             fresh=review_batch(con,[email],key)
-            if fresh["ready"]!=[email] or (fresh["subject"],fresh["body"])!=(review["subject"],review["body"]):
+            if fresh["ready"]!=[email] or (fresh["subject"],fresh["body"],fresh["file_signature"])!=(review["subject"],review["body"],review.get("file_signature",())):
                 results.append((email,"Виключено / змінилася черга")); continue
             url=client.unsubscribe_url(email)
             message=EmailMessage()
@@ -73,7 +74,7 @@ def send_reviewed_batch(con,credentials,sender,review,client,session=None):
             message["List-Unsubscribe"]="<"+url+">"
             message["List-Unsubscribe-Post"]="List-Unsubscribe=One-Click"
             add_marketing_content(message,review["body"],url)
-            raw=base64.urlsafe_b64encode(message.as_bytes()).decode()
+            raw=base64.urlsafe_b64encode(attach(message,review.get("files",[]),review.get("logo"))).decode()
             with con:
                 blocked=sync_one(con,client,email)
             if blocked:
@@ -81,11 +82,13 @@ def send_reviewed_batch(con,credentials,sender,review,client,session=None):
             con.execute("BEGIN IMMEDIATE")
             try:
                 fresh=review_batch(con,[email],key)
-                if fresh["ready"]!=[email] or (fresh["subject"],fresh["body"])!=(review["subject"],review["body"]):
+                if fresh["ready"]!=[email] or (fresh["subject"],fresh["body"],fresh["file_signature"])!=(review["subject"],review["body"],review.get("file_signature",())):
                     con.rollback()
                     results.append((email,"Виключено")); continue
                 draft=save_draft(con,email,review["subject"],review["body"])
                 link_draft(con,draft,key)
+                save_files(con,"draft",draft,review.get("files",[]))
+                save_files(con,"draft_logo",draft,[review["logo"]] if review.get("logo") else [])
                 reserve_template(con,draft,email)
                 con.execute("INSERT INTO mh_gmail_individual(draft_id,sender,recipient,status,created_at) VALUES(?,?,?,'pending',?)",(draft,sender,email,now()))
                 con.commit()
@@ -93,7 +96,7 @@ def send_reviewed_batch(con,credentials,sender,review,client,session=None):
                 con.rollback(); raise
             try:
                 response=session.post("https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
-                    json={"raw":raw},timeout=20,allow_redirects=False)
+                    json={"raw":raw},timeout=90,allow_redirects=False)
                 if response.status_code!=200: raise ValueError()
                 mid=response.json().get("id")
                 if not isinstance(mid,str) or not mid: raise ValueError()

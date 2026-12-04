@@ -1,5 +1,6 @@
 """Local mail work queue. Membership is never evidence of consent."""
 from .mailhunt import normalize_email,save_address,eligible,now
+from .mailhunt_attachments import read_files,read_logo,signature
 
 def init_workflow(con):
     con.execute("""CREATE TABLE IF NOT EXISTS mh_work_email (
@@ -77,4 +78,6 @@ def review_batch(con,addresses,template_id):
             excluded.append((email,"Шаблон уже передавався")); continue
         stored=con.execute("SELECT email FROM mh_addresses WHERE email=?",(email,)).fetchone()
         ready.append(stored[0])
-    return dict(template_id=template_id,subject=row[0],body=row[1],ready=ready,excluded=excluded)
+    files=read_files(con,"template",template_id)
+    logo=read_logo(con)
+    return dict(template_id=template_id,subject=row[0],body=row[1],ready=ready,excluded=excluded,files=files,logo=logo,file_signature=signature(files+([logo] if logo else [])))
