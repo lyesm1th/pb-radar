@@ -194,6 +194,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self.dial_button = ctk.CTkButton(phone_actions, text="Зателефонувати",
                                          fg_color="#24528a", command=self.dial_phone, width=140)
         self.dial_button.pack(side="left", fill="x", expand=True, padx=(4, 0))
+        ctk.CTkButton(footer,text="Email · Зафіксувати згоду",command=self.record_mail_consent,fg_color="#21774c").pack(fill="x",padx=16,pady=4)
         self.phone_label.bind("<Button-1>", lambda _: self.copy_phone())
         ctk.CTkLabel(right, text="Лід CRM за номером", text_color=MUTED,
                      font=(FONT, 11)).pack(anchor="w", padx=16)
@@ -1398,6 +1399,15 @@ class WorkQueueWindow(ctk.CTkToplevel):
             self.copy_phone(phone)
             messagebox.showinfo("Телефонія", "Не знайдено обробник tel: або він недоступний. Номер скопійовано. "
                                 "Налаштуйте застосунок телефонії за замовчуванням у Windows.", parent=self)
+
+    def record_mail_consent(self):
+        row=self.rows.get(self.active_phone or "")
+        if not row: return
+        from .local_crm_email import local_email_index,emails_for
+        from .mailhunt_consent_ui import open_consent
+        with connect_db() as con:
+            emails=emails_for(row,local_email_index(con))
+        open_consent(self,row.get("name",""),row.get("website") or row.get("source_url") or "",emails)
 
     def open_link(self):
         row = self.rows.get(self.active_phone or "")
