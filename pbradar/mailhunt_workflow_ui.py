@@ -127,21 +127,23 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
             if not remove and on_queue: on_queue()
         except Exception as exc:
             messagebox.showerror("MailHunt",str(exc),parent=win)
-    def preview():
+    def preview(repeats=None):
         with closing(connect_db()) as con:
             prepare(con)
-            return review_batch(con,selected(),template_ids.get(menu.get(),""))
+            return review_batch(con,selected(),template_ids.get(menu.get(),""),repeats)
     def describe(r):
         from .mailhunt_attachments import describe_files
         return describe_files(r["files"],r["logo"])+"\n\n"+ "Тема: "+r["subject"]+"\n\n"+r["body"]+"\n\n[Персональне HTTPS-посилання відписки додається автоматично]\n\nГотові:\n"+"\n".join(r["ready"])+"\n\nВиключені:\n"+"\n".join(a+" — "+b for a,b in r["excluded"])
-    def run(send=False):
+    def run(send=False,review=None):
         if busy[0]: return
         try:
             if send:
-                review=preview()
+                if review is None:
+                    show_preview()
+                    return
                 write(describe(review))
                 if not review["ready"]: return
-                if not messagebox.askyesno("MailHunt",f'Надіслати {len(review["ready"])} листів лише адресатам із підтвердженою маркетинговою згодою? Текст і адреси у попередньому перегляді.',parent=win): return
+                if not messagebox.askyesno("MailHunt",f'Надіслати {len(review["ready"])} листів, з них повторно: {len(review["repeat_approved"])}?',parent=win): return
             else: review=None
             with closing(connect_db()) as con:
                 prepare(con)
@@ -186,8 +188,46 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
         threading.Thread(target=worker,daemon=True).start()
         win.after(200,poll)
     def show_preview():
-        try: write(describe(preview()))
-        except Exception as exc: messagebox.showerror("MailHunt",str(exc),parent=win)
+        if busy[0]: return
+        try: initial=preview()
+        except Exception as exc:
+            messagebox.showerror("MailHunt",str(exc),parent=win); return
+        dialog=ctk.CTkToplevel(win)
+        dialog.title("MailHunt · Перегляд одержувачів")
+        dialog.geometry("780x680")
+        dialog.transient(win)
+        dialog.grab_set()
+        ctk.CTkLabel(dialog,text="Одержувачі · підтвердіть повторні листи окремо",font=(ctk.FONT,18,"bold")).pack(anchor="w",padx=12,pady=8)
+        recipients=ctk.CTkScrollableFrame(dialog,height=260)
+        recipients.pack(fill="both",expand=True,padx=12,pady=5)
+        flags={}
+        for address in initial["ready"]:
+            ctk.CTkLabel(recipients,text=address+" · готовий").pack(anchor="w",pady=3)
+        for address,reason in initial["excluded"]:
+            if address in initial["repeat_candidates"]:
+                flag=ctk.CTkCheckBox(recipients,text=address+" · надіслати повторно")
+                flag.pack(anchor="w",pady=4)
+                flags[address]=flag
+            else:
+                ctk.CTkLabel(recipients,text=address+" · "+reason,wraplength=680).pack(anchor="w",pady=3)
+        body_preview=ctk.CTkTextbox(dialog,height=200)
+        body_preview.pack(fill="both",expand=True,padx=12,pady=5)
+        body_preview.insert("1.0",describe(initial))
+        body_preview.configure(state="disabled")
+        def approve():
+            repeats={a:initial["repeat_candidates"][a] for a,flag in flags.items() if flag.get()}
+            try:
+                reviewed=preview(repeats)
+                if any(reviewed[k]!=initial[k] for k in ("template_id","subject","body","file_signature","repeat_candidates")) or set(reviewed["ready"])|{a for a,_ in reviewed["excluded"]}!=set(initial["ready"])|{a for a,_ in initial["excluded"]}:
+                    raise ValueError("Список або шаблон змінився. Відкрийте перегляд заново.")
+                if not reviewed["ready"]:
+                    raise ValueError("Немає адрес для надсилання")
+            except Exception as exc:
+                messagebox.showerror("MailHunt",str(exc),parent=dialog);return
+            dialog.destroy()
+            run(True,reviewed)
+        ctk.CTkButton(dialog,text="Надіслати підтвердженим адресатам",command=approve).pack(anchor="e",padx=12,pady=10)
+        write(describe(initial))
     mode.configure(command=refresh); search.bind("<KeyRelease>",refresh)
     def edit():
         items=selected()
