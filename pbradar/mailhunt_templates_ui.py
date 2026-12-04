@@ -4,6 +4,8 @@ from tkinter import messagebox
 from . import mailhunt_theme as ctk
 from .core import connect_db
 from .mailhunt import init_schema
+from .mailhunt_attachments import read_files,save_files
+from .mailhunt_attachments_ui import build_files
 from .mailhunt_gmail import init_individual_log
 from .mailhunt_templates import init_templates,templates,save_template,feedback_rows,record_optout
 
@@ -22,6 +24,7 @@ def build_templates(win,panel,on_apply):
     name,subject=inputs
     body=ctk.CTkTextbox(panel,height=240)
     body.pack(fill="x",pady=8)
+    get_files,set_files=build_files(win,panel)
     def fill(row=None):
         selected[0]=row["id"] if row else None
         for e,field in ((name,"name"),(subject,"subject")):
@@ -29,6 +32,8 @@ def build_templates(win,panel,on_apply):
             if row: e.insert(0,row[field])
         body.delete("1.0","end")
         if row: body.insert("1.0",row["body"])
+        with closing(connect_db()) as con:
+            set_files(read_files(con,"template",row["id"]) if row else [])
     def refresh(key=None):
         with closing(connect_db()) as con:
             with con:
@@ -50,6 +55,7 @@ def build_templates(win,panel,on_apply):
                 with con:
                     init_templates(con)
                     key=save_template(con,selected[0],name.get(),subject.get(),body.get("1.0","end-1c"))
+                    save_files(con,"template",key,get_files())
             refresh(key)
         except Exception:
             messagebox.showerror("MailHunt","Не вдалося зберегти. Перевірте поля та унікальність назви.",parent=win)
