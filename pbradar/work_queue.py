@@ -109,6 +109,8 @@ class WorkQueueWindow(ctk.CTkToplevel):
         self.completed_tab = ctk.CTkButton(tabs, text="Опрацьовано · 0", fg_color=PANEL_RAISED,
                                           command=lambda: self.switch_view(True))
         self.completed_tab.pack(side="left", fill="x", expand=True, padx=(4, 0))
+        ctk.CTkButton(left, text="↩ Повернути в загальний список", fg_color=PANEL_RAISED,
+                      command=self.return_to_radar).pack(fill="x", padx=12, pady=(4, 6))
         self.archive_hint = tk.StringVar(value="☐ — перенести в «Опрацьовано»")
         ctk.CTkLabel(left, textvariable=self.archive_hint, text_color=MUTED,
                      font=(FONT, 11)).pack(anchor="w", padx=12)
@@ -1416,7 +1418,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
             webbrowser.open(url)
 
     def return_to_radar(self):
-        if not self.active_phone or not self._allow_leave():
+        if self._sync_busy or not self.active_phone or not self._allow_leave():
             return
         phone = self.active_phone
         with connect_db() as con:
