@@ -76,7 +76,7 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
         return e
 
     from .mailhunt_gmail_ui import build_gmail_settings
-    build_gmail_settings(win,panel)
+    self_test=build_gmail_settings(win,panel)
     from .mailhunt_optout_ui import build_optout
     build_optout(win,panel)
 
@@ -267,6 +267,7 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
         except (OSError,ValueError):
             messagebox.showerror("MailHunt","Не вдалося імпортувати підтвердження. Потрібен CSV з email, consent, evidence.",parent=win)
     ctk.CTkButton(panes["Контакти"],text="Імпорт підтверджених згод CSV",command=import_consent_file).pack(anchor="w",pady=5)
+    ctk.CTkButton(panes["Черга"],text="Тест Gmail на підключену скриньку",command=lambda:(show_aux(settings_panel),self_test())).pack(anchor="w",pady=5)
     refresh_queue=build_workflow(win,panes["Черга"],view="queue")
     build_templates(win,panes["Шаблони"],use_saved_template)
     from .mailhunt_history_ui import build_history
