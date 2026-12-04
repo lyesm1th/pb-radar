@@ -37,7 +37,7 @@ def account_email(credentials, session=None):
     own=session is None
     session=session or AuthorizedSession(credentials)
     try:
-        response=session.get("https://openidconnect.googleapis.com/v1/userinfo",timeout=20,allow_redirects=False)
+        response=session.get("https://openidconnect.googleapis.com/v1/userinfo",timeout=90,allow_redirects=False)
         if response.status_code!=200:
             raise ValueError("Не вдалося перевірити акаунт Google")
         data=response.json()
@@ -137,7 +137,7 @@ def send_self_test(con, credentials, expected, session=None):
             raise
         try:
             response=session.post("https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
-                                  json={"raw":raw},timeout=20,allow_redirects=False)
+                                  json={"raw":raw},timeout=90,allow_redirects=False)
             if response.status_code!=200:
                 raise ValueError()
             mid=response.json().get("id")
@@ -194,7 +194,9 @@ def send_requested_draft(con,credentials,expected,draft_id,reviewed,session=None
             message["To"]=normalize_email(recipient)
             message["Subject"]=subject
             message.set_content(body)
-            raw=base64.urlsafe_b64encode(message.as_bytes()).decode()
+            from .mailhunt_attachments import read_files,attach
+            logos=read_files(con,"draft_logo",draft_id)
+            raw=base64.urlsafe_b64encode(attach(message,read_files(con,"draft",draft_id),logos[0] if logos else None)).decode()
             con.execute("INSERT INTO mh_gmail_individual(draft_id,sender,recipient,status,created_at) VALUES(?,?,?,'pending',?)",
                         (draft_id,expected,recipient,now()))
             con.commit()
@@ -203,7 +205,7 @@ def send_requested_draft(con,credentials,expected,draft_id,reviewed,session=None
             raise
         try:
             response=session.post("https://gmail.googleapis.com/gmail/v1/users/me/messages/send",
-                                  json={"raw":raw},timeout=20,allow_redirects=False)
+                                  json={"raw":raw},timeout=90,allow_redirects=False)
             if response.status_code!=200:
                 raise ValueError()
             mid=response.json().get("id")
