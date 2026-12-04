@@ -64,7 +64,13 @@ def logo_from_path(path):
 
 def read_logo(con):
     files=read_files(con,"settings","logo")
-    return files[0] if files else None
+    if files: return files[0]
+    if con.execute("SELECT 1 FROM mh_file_links WHERE kind='settings' AND owner='logo_disabled'").fetchone(): return None
+    default=Path(__file__).resolve().parent/"assets"/"polski-bramy-logo.png"
+    return logo_from_path(default) if default.is_file() else None
+
+def describe_files(files,logo=None):
+    return "Вкладення: "+(", ".join(f"{n} ({len(d)/1_000_000:.2f} МБ)" for n,m,d in files) or "немає")+f"\nЗагалом: {sum(len(d) for n,m,d in files)/1_000_000:.2f} МБ"+("\nЛоготип у підписі" if logo else "")
 
 def attach(message,files,logo=None):
     validate(list(files)+([logo] if logo else []))
