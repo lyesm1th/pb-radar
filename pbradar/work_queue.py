@@ -1407,7 +1407,7 @@ class WorkQueueWindow(ctk.CTkToplevel):
         from .mailhunt_consent_ui import open_consent
         with connect_db() as con:
             emails=emails_for(row,local_email_index(con))
-        open_consent(self,row.get("name",""),row.get("website") or row.get("source_url") or "",emails)
+        open_consent(self,row.get("name",""),row.get("website") or row.get("source_url") or "",emails,method="phone")
 
     def open_link(self):
         row = self.rows.get(self.active_phone or "")
