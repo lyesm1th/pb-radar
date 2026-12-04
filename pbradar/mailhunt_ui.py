@@ -93,10 +93,13 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
         try:
             with closing(connect_db()) as con, con:
                 save_files(con,"settings","logo",[logo_from_path(path)])
+                save_files(con,"settings","logo_disabled",[])
             refresh_logo()
         except Exception as exc: messagebox.showerror("MailHunt",str(exc),parent=win)
     def remove_logo():
-        with closing(connect_db()) as con, con: save_files(con,"settings","logo",[])
+        with closing(connect_db()) as con, con:
+            save_files(con,"settings","logo",[])
+            save_files(con,"settings","logo_disabled",[("disabled.txt","text/plain",b"1")])
         refresh_logo()
     ctk.CTkButton(panel,text="Вибрати логотип підпису",command=choose_logo).pack(anchor="w",pady=4)
     ctk.CTkButton(panel,text="Прибрати логотип",command=remove_logo).pack(anchor="w",pady=4)
