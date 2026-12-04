@@ -10,6 +10,7 @@ from .mailhunt_templates import link_draft,reserve_template,finish_template
 from .mailhunt_gmail import account_email,SENDER_NAME
 from .mailhunt_optout import sync_one
 from .mailhunt_workflow import review_batch
+from .mailhunt_crm_history import init_crm_history
 
 UNSUBSCRIBE_LABEL="Відписатись від маркетингових повідомлень"
 
@@ -40,6 +41,8 @@ def add_marketing_content(message,body,url):
 
 def send_reviewed_batch(con,credentials,sender,review,client,session=None):
     from google.auth.transport.requests import AuthorizedSession
+    with con:
+        init_crm_history(con)
     sender=normalize_email(sender)
     addresses=review["ready"]
     key=review["template_id"]
@@ -103,6 +106,7 @@ def send_reviewed_batch(con,credentials,sender,review,client,session=None):
             with con:
                 con.execute("UPDATE mh_gmail_individual SET status='accepted',message_id=? WHERE draft_id=?",(mid,draft))
                 finish_template(con,draft,"accepted")
+                con.execute("INSERT OR IGNORE INTO mh_crm_history(draft_id,status,updated_at) VALUES(?,'pending',?)",(draft,now()))
             results.append((email,"Gmail прийняв"))
         return results
     finally:

@@ -161,6 +161,13 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
                         creds,sender=restore_credentials(gmail)
                         result=send_reviewed_batch(con,creds,sender,review,client)
                         msg="\n".join(a+" — "+b for a,b in result)
+                        try:
+                            from .mailhunt_crm_history import sync_pending
+                            counts=sync_pending(con)
+                            labels={"synced":"Записано в CRM","no_lead":"Ліда немає","ambiguous":"Кілька лідів","retry":"Очікує повтору","unknown":"Запис не підтверджено","not_configured":"CRM не підключено","portal_changed":"Інший портал"}
+                            msg+="\n\nBitrix24: "+", ".join(f"{labels.get(k,k)}: {v}" for k,v in counts.items())
+                        except Exception:
+                            msg+="\nBitrix24: синхронізація відкладена; листи повторно не надсилаються."
                     else:
                         count=0
                         for address in addresses:
