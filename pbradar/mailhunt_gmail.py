@@ -164,7 +164,7 @@ def init_individual_log(con):
     """)
 
 
-def send_requested_draft(con,credentials,expected,draft_id,reviewed,session=None):
+def send_requested_draft(con,credentials,expected,draft_id,reviewed,session=None,reviewed_files=None):
     """Send one reviewed response to an explicitly requesting contact, not a campaign."""
     from google.auth.transport.requests import AuthorizedSession
     from .mailhunt import eligible
@@ -194,9 +194,12 @@ def send_requested_draft(con,credentials,expected,draft_id,reviewed,session=None
             message["To"]=normalize_email(recipient)
             message["Subject"]=subject
             message.set_content(body)
-            from .mailhunt_attachments import read_files,attach
+            from .mailhunt_attachments import read_files,attach,signature
             logos=read_files(con,"draft_logo",draft_id)
-            raw=base64.urlsafe_b64encode(attach(message,read_files(con,"draft",draft_id),logos[0] if logos else None)).decode()
+            files=read_files(con,"draft",draft_id)
+            if reviewed_files is not None and signature(files+logos)!=reviewed_files:
+                raise ValueError("Вкладення змінилися")
+            raw=base64.urlsafe_b64encode(attach(message,files,logos[0] if logos else None)).decode()
             con.execute("INSERT INTO mh_gmail_individual(draft_id,sender,recipient,status,created_at) VALUES(?,?,?,'pending',?)",
                         (draft_id,expected,recipient,now()))
             con.commit()
