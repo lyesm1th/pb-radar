@@ -251,6 +251,22 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
     from .mailhunt_workflow_ui import build_workflow
     refresh_contacts=build_workflow(win,panes["Контакти"],view="contacts",on_edit=open_row,on_queue=lambda:show_main("Черга"),on_import=lambda:show_aux(crm_panel))
     ctk.CTkButton(panes["Контакти"],text="Новий контакт",command=lambda:(load_company("","",confirm=False),show_aux(editor_panel))).pack(anchor="w",pady=5)
+    def import_consent_file():
+        from .mailhunt_import import consent_csv_rows,import_consents
+        path=filedialog.askopenfilename(parent=win,filetypes=[("CSV","*.csv")])
+        if not path: return
+        if not messagebox.askyesno("MailHunt","Імпортувати лише зафіксовані дозволи на новини з CSV (email, consent, evidence)? Стоп-лист залишиться без змін.",parent=win): return
+        try:
+            with open(path,encoding="utf-8-sig",newline="") as stream:
+                rows=list(consent_csv_rows(stream))
+            with closing(connect_db()) as con:
+                init_schema(con)
+                with con: report=import_consents(con,rows)
+            refresh_contacts()
+            messagebox.showinfo("MailHunt",f"Підтверджено: {report[\'confirmed\']} · стоп-лист: {report[\'blocked\']} · немає у базі: {report[\'missing\']} · некоректні: {report[\'invalid\']}",parent=win)
+        except (OSError,ValueError):
+            messagebox.showerror("MailHunt","Не вдалося імпортувати підтвердження. Потрібен CSV з email, consent, evidence.",parent=win)
+    ctk.CTkButton(panes["Контакти"],text="Імпорт підтверджених згод CSV",command=import_consent_file).pack(anchor="w",pady=5)
     refresh_queue=build_workflow(win,panes["Черга"],view="queue")
     build_templates(win,panes["Шаблони"],use_saved_template)
     from .mailhunt_history_ui import build_history
