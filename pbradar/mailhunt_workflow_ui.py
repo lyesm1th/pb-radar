@@ -20,55 +20,95 @@ def prepare(con):
         init_templates(con)
         init_workflow(con)
 
-def build_workflow(win,panel):
-    ctk.CTkLabel(panel,text="Поштова черга · У роботі",font=(ctk.FONT,20,"bold")).pack(anchor="w",pady=8)
-    ctk.CTkLabel(panel,text="Виберіть до 30 записів. Лише документована згода на маркетинг дозволяє групове надсилання. Відписки перевіряються перед кожним листом.",wraplength=760).pack(anchor="w")
-    mode=ctk.CTkOptionMenu(panel,values=["У роботі","Усі контакти","Клієнти CRM","Інші контакти"])
+def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=None):
+    ctk.CTkLabel(panel,text="База email" if view=="contacts" else "Черга відправлення",font=(ctk.FONT,20,"bold")).pack(anchor="w",pady=8)
+    ctk.CTkLabel(panel,text="Виберіть адреси і додайте до черги." if view=="contacts" else "Оберіть шаблон та до 30 погоджених адрес для послідовного надсилання.",wraplength=760).pack(anchor="w")
+    mode=ctk.CTkOptionMenu(panel,values=["Усі контакти","Клієнти CRM","Інші контакти","Є згода","Очікують згоди","Стоп-лист"] if view=="contacts" else ["У роботі","Є згода","Очікують згоди","Стоп-лист"])
     mode.pack(anchor="w",pady=5)
     search=ctk.CTkEntry(panel,placeholder_text="Компанія або email")
     search.pack(fill="x",pady=5)
-    table=ttk.Treeview(panel,columns=("company","email","crm","status"),show="headings",height=12,selectmode="extended")
-    for k,label,w in zip(("company","email","crm","status"),("Компанія","Email","CRM","Статус"),(180,220,100,230)):
+    actions=ctk.CTkFrame(panel,fg_color="transparent")
+    actions.pack(fill="x",pady=5)
+    box=ctk.CTkFrame(panel)
+    box.pack(fill="x",pady=5)
+    table=ttk.Treeview(box,columns=("mark","company","email","crm","status"),show="headings",height=11,selectmode="none")
+    for k,label,w in zip(("mark","company","email","crm","status"),("✓","Компанія","Email","Джерело","Статус"),(40,180,220,110,210)):
         table.heading(k,text=label); table.column(k,width=w)
-    table.pack(fill="x",pady=6)
+    scroll=ttk.Scrollbar(box,orient="vertical",command=table.yview)
+    table.configure(yscrollcommand=scroll.set)
+    scroll.pack(side="right",fill="y")
+    table.pack(side="left",fill="x",expand=True)
     menu=ctk.CTkOptionMenu(panel,values=["—"])
-    menu.pack(fill="x",pady=5)
+    if view=="queue":
+        ctk.CTkLabel(panel,text="Шаблон листа").pack(anchor="w")
+        menu.pack(fill="x",pady=5)
     state=ctk.CTkLabel(panel,text="",wraplength=760)
     state.pack(anchor="w",pady=5)
     output=ctk.CTkTextbox(panel,height=160)
-    output.pack(fill="x",pady=5)
+    if view=="queue": output.pack(fill="x",pady=5)
     output.configure(state="disabled")
-    records={}; template_ids={}; busy=[False]
+    records={}; template_ids={}; busy=[False]; checked=set(); displayed={}
+    def mark_count():
+        state.configure(text=f"Записів: {len(records)} · вибрано: {len(checked & set(records.values()))}")
+    def click(event):
+        if busy[0]: return
+        key=table.identify_row(event.y)
+        if key not in records: return
+        address=records[key]
+        if address in checked: checked.remove(address)
+        else: checked.add(address)
+        table.set(key,"mark","☑" if address in checked else "☐")
+        mark_count()
+    table.bind("<Button-1>",click)
+    def select_all():
+        if busy[0]: return
+        checked.update(records.values())
+        for key in records: table.set(key,"mark","☑")
+        mark_count()
+    def clear_selection():
+        checked.clear()
+        for key in records: table.set(key,"mark","☐")
+        mark_count()
     def write(value):
         output.configure(state="normal")
         output.delete("1.0","end"); output.insert("1.0",value); output.configure(state="disabled")
     def refresh(*_):
         with closing(connect_db()) as con:
             prepare(con)
-            data=work_rows(con,mode.get()=="У роботі")
+            data=work_rows(con,view=="queue")
             ts=templates(con)
         needle=search.get().strip().casefold()
         choice=mode.get()
         data=[r for r in data if (choice!="Клієнти CRM" or r["crm"]) and (choice!="Інші контакти" or not r["crm"]) and needle in (r["company"]+" "+r["email"]).casefold()]
+        statuses={"Є згода":"Погоджено маркетинг","Очікують згоди":"Очікує згоди","Стоп-лист":"Стоп-лист"}
+        if choice in statuses: data=[r for r in data if r["status"]==statuses[choice]]
         old=menu.get()
         template_ids.clear(); template_ids.update({r["name"]:r["id"] for r in ts})
         menu.configure(values=list(template_ids) or ["—"])
         menu.set(old if old in template_ids else next(iter(template_ids),"—"))
-        table.delete(*table.get_children()); records.clear()
+        table.delete(*table.get_children()); records.clear(); displayed.clear()
         for i,r in enumerate(data):
             key=str(i); records[key]=r["email"]
-            table.insert("","end",iid=key,values=(r["company"],r["email"],"Є в CRM" if r["crm"] else "Не підтверджено",r["status"]))
-        state.configure(text=f"Записів: {len(data)}")
+            displayed[r["email"]]=r
+            table.insert("","end",iid=key,values=("☑" if r["email"] in checked else "☐",r["company"],r["email"],"Bitrix24" if r["crm"] else "LeadHunt / інше",r["status"]))
+        checked.intersection_update(records.values())
+        mark_count()
     def selected():
-        return [records[i] for i in table.selection() if i in records]
+        return [a for a in records.values() if a in checked]
     def modify(remove=False):
         if busy[0]: return
         try:
             with closing(connect_db()) as con:
                 prepare(con)
                 with con:
-                    (remove_work if remove else add_work)(con,selected())
+                    addresses=selected()
+                    if not addresses: raise ValueError("Виберіть адреси")
+                    if remove: remove_work(con,addresses)
+                    else:
+                        for start in range(0,len(addresses),30): add_work(con,addresses[start:start+30])
+            checked.clear()
             refresh()
+            if not remove and on_queue: on_queue()
         except Exception as exc:
             messagebox.showerror("MailHunt",str(exc),parent=win)
     def preview():
@@ -125,9 +165,21 @@ def build_workflow(win,panel):
         try: write(describe(preview()))
         except Exception as exc: messagebox.showerror("MailHunt",str(exc),parent=win)
     mode.configure(command=refresh); search.bind("<KeyRelease>",refresh)
-    for label,cmd in (("Оновити список",refresh),("Взяти в роботу",modify),("Прибрати з роботи",lambda:modify(True)),
-                      ("Перевірити відписки черги",lambda:run(False)),("Попередній перегляд",show_preview),
-                      ("Перевірити та надіслати погоджені",lambda:run(True))):
-        ctk.CTkButton(panel,text=label,command=cmd).pack(anchor="w",pady=4)
+    def edit():
+        items=selected()
+        if len(items)!=1: messagebox.showinfo("MailHunt","Виберіть один контакт",parent=win); return
+        if on_edit: on_edit(displayed[items[0]])
+    buttons=[("Оновити",refresh),("Вибрати всі",select_all),("Зняти вибір",clear_selection)]
+    if view=="contacts":
+        buttons += [("Додати до черги",modify),("Картка",edit)]
+        if on_import: buttons += [("Імпорт Bitrix24",on_import)]
+    else: buttons += [("Прибрати з черги",lambda:modify(True))]
+    for label,cmd in buttons:
+        ctk.CTkButton(actions,text=label,width=100,command=cmd).pack(side="left",padx=3)
+    if view=="queue":
+        commands=ctk.CTkFrame(panel,fg_color="transparent")
+        commands.pack(fill="x",before=output,pady=5)
+        for label,cmd in (("Попередній перегляд",show_preview),("Запустити розсилку",lambda:run(True)),("Перевірити відписки",lambda:run(False))):
+            ctk.CTkButton(commands,text=label,command=cmd).pack(side="left",padx=4)
     refresh()
     return refresh
