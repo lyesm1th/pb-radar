@@ -48,7 +48,8 @@ def send_reviewed_batch(con,credentials,sender,review,client,session=None):
     addresses=review["ready"]
     key=review["template_id"]
     if not addresses or len(addresses)>30: raise ValueError("Немає погоджених адрес")
-    current=review_batch(con,addresses,key)
+    repeats=review.get("repeat_approved",{})
+    current=review_batch(con,addresses,key,repeats)
     if (current["subject"],current["body"],current["file_signature"])!=(review["subject"],review["body"],review.get("file_signature",())):
         raise ValueError("Шаблон змінився. Повторіть перегляд")
     own=session is None
@@ -63,7 +64,7 @@ def send_reviewed_batch(con,credentials,sender,review,client,session=None):
                 blocked=sync_one(con,client,email)
             if blocked or not eligible(con,email,marketing=True):
                 results.append((email,"Виключено")); continue
-            fresh=review_batch(con,[email],key)
+            fresh=review_batch(con,[email],key,repeats)
             if fresh["ready"]!=[email] or (fresh["subject"],fresh["body"],fresh["file_signature"])!=(review["subject"],review["body"],review.get("file_signature",())):
                 results.append((email,"Виключено / змінилася черга")); continue
             url=client.unsubscribe_url(email)
@@ -81,7 +82,7 @@ def send_reviewed_batch(con,credentials,sender,review,client,session=None):
                 results.append((email,"Відписався")); continue
             con.execute("BEGIN IMMEDIATE")
             try:
-                fresh=review_batch(con,[email],key)
+                fresh=review_batch(con,[email],key,repeats)
                 if fresh["ready"]!=[email] or (fresh["subject"],fresh["body"],fresh["file_signature"])!=(review["subject"],review["body"],review.get("file_signature",())):
                     con.rollback()
                     results.append((email,"Виключено")); continue
@@ -89,7 +90,7 @@ def send_reviewed_batch(con,credentials,sender,review,client,session=None):
                 link_draft(con,draft,key)
                 save_files(con,"draft",draft,review.get("files",[]))
                 save_files(con,"draft_logo",draft,[review["logo"]] if review.get("logo") else [])
-                reserve_template(con,draft,email)
+                reserve_template(con,draft,email,repeats.get(email))
                 con.execute("INSERT INTO mh_gmail_individual(draft_id,sender,recipient,status,created_at) VALUES(?,?,?,'pending',?)",(draft,sender,email,now()))
                 con.commit()
             except Exception:
