@@ -1,3 +1,6 @@
+import base64
+from email import policy
+from email.parser import BytesParser
 import sqlite3
 import unittest
 from unittest.mock import Mock
@@ -34,6 +37,18 @@ class BatchTests(unittest.TestCase):
         result=send_reviewed_batch(self.con,None,"owner@example.com",r,self.client,self.session)
         self.assertEqual(result,[("yes@example.com","Gmail прийняв")])
         self.assertEqual(self.session.post.call_count,1)
+        raw=self.session.post.call_args.kwargs["json"]["raw"]
+        message=BytesParser(policy=policy.default).parsebytes(base64.urlsafe_b64decode(raw))
+        url=self.client.unsubscribe_url.return_value
+        self.assertEqual(str(message["List-Unsubscribe"]),"<"+url+">")
+        self.assertEqual(str(message["List-Unsubscribe-Post"]),"List-Unsubscribe=One-Click")
+        self.assertTrue(message.is_multipart())
+        plain=message.get_body(preferencelist=("plain",)).get_content()
+        html=message.get_body(preferencelist=("html",)).get_content()
+        self.assertIn(url,plain)
+        self.assertIn("Відписатись від маркетингових повідомлень</a>",html)
+        self.assertIn('href="'+url+'"',html)
+        self.assertNotIn(">"+url+"<",html)
         self.assertEqual(self.review()["ready"],[])
     def test_remote_optout_blocks(self):
         self.client.blocked.return_value=True
