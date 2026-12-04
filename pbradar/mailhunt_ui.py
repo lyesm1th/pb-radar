@@ -7,6 +7,8 @@ from tkinter import messagebox, filedialog
 from . import mailhunt_theme as ctk
 
 from .core import connect_db, read_setting, write_setting
+from .mailhunt_attachments import read_files,save_files,read_logo,logo_from_path
+from .mailhunt_attachments_ui import build_files
 from .bitrix_sync import Bitrix, unseal
 from .mailhunt import TEMPLATES, init_schema, save_address, record_permission, suppress, save_draft, campaign_preview
 
@@ -80,6 +82,25 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
     from .mailhunt_optout_ui import build_optout
     build_optout(win,panel)
 
+    logo_status=ctk.CTkLabel(panel,text="")
+    logo_status.pack(anchor="w",pady=5)
+    def refresh_logo():
+        with closing(connect_db()) as con:
+            logo_status.configure(text="Логотип підпису: встановлено" if read_logo(con) else "Логотип підпису: не вибрано")
+    def choose_logo():
+        path=filedialog.askopenfilename(parent=win,filetypes=[("Зображення","*.png *.jpg *.jpeg *.webp *.bmp")])
+        if not path: return
+        try:
+            with closing(connect_db()) as con, con:
+                save_files(con,"settings","logo",[logo_from_path(path)])
+            refresh_logo()
+        except Exception as exc: messagebox.showerror("MailHunt",str(exc),parent=win)
+    def remove_logo():
+        with closing(connect_db()) as con, con: save_files(con,"settings","logo",[])
+        refresh_logo()
+    ctk.CTkButton(panel,text="Вибрати логотип підпису",command=choose_logo).pack(anchor="w",pady=4)
+    ctk.CTkButton(panel,text="Прибрати логотип",command=remove_logo).pack(anchor="w",pady=4)
+    refresh_logo()
     panel=editor_panel
     ctk.CTkLabel(panel,text="Контакт та індивідуальний лист",font=(ctk.FONT,20,"bold")).pack(anchor="w",pady=8)
     email = entry("Email одержувача")
@@ -113,6 +134,7 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
     ctk.CTkLabel(panel, text="Текст листа").pack(anchor="w")
     body = ctk.CTkTextbox(panel, height=180)
     body.pack(fill="x")
+    get_files,set_files=build_files(win,panel)
 
     def replace_entry(widget, value):
         widget.delete(0, "end")
@@ -129,6 +151,7 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
         for widget, value in ((email, ""), (company, name), (contact_phone, phone_value), (source, url),
                               (evidence, ""), (subject, "")):
             replace_entry(widget, value)
+        set_files([])
         selected_template[0]=None
         permission.set("Не підтверджено")
         body.delete("1.0", "end")
@@ -149,6 +172,7 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
             messagebox.showinfo("MailHunt","Виберіть актуальний шаблон у вкладці Шаблони",parent=win)
             return
         selected_template[0]=row["id"]
+        with closing(connect_db()) as con: set_files(read_files(con,"template",row["id"]))
         title, text = row["subject"],row["body"]
         subject.delete(0, "end")
         subject.insert(0, title)
@@ -187,6 +211,7 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
             with con:
                 init_templates(con)
                 link=con.execute("SELECT template_id FROM mh_draft_templates WHERE draft_id=?",(draft_id,)).fetchone()
+        with closing(connect_db()) as con: set_files(read_files(con,"draft",draft_id))
         selected_template[0]=link[0] if link else None
         replace_entry(contact_phone, "")
         for widget, value in ((email, row[0]), (subject, row[1]), (company, row[3] or ""),
@@ -211,6 +236,9 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
                         init_templates(con)
                         draft_id=save_draft(con, address, subject.get(), body.get("1.0", "end-1c"))
                         link_draft(con,draft_id,selected_template[0])
+                        save_files(con,"draft",draft_id,get_files())
+                        logo=read_logo(con)
+                        save_files(con,"draft_logo",draft_id,[logo] if logo else [])
             refresh()
             messagebox.showinfo("MailHunt", "Збережено локально. Лист не відправлено.", parent=win)
         except Exception as exc:
@@ -233,6 +261,7 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
         if (subject.get() or body.get("1.0","end-1c").strip()) and not messagebox.askyesno("MailHunt","Замінити текст листа?",parent=win):
             return
         selected_template[0]=row["id"]
+        with closing(connect_db()) as con: set_files(read_files(con,"template",row["id"]))
         replace_entry(subject,row["subject"])
         body.delete("1.0","end")
         body.insert("1.0",row["body"])
