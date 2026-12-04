@@ -1,5 +1,8 @@
 """Explicitly reviewed, consent-only Gmail batches. No scheduled or automatic sending."""
 import base64
+import re
+from html import escape
+from urllib.parse import urlsplit
 from email.message import EmailMessage
 from email.utils import formataddr
 from .mailhunt import eligible,save_draft,now,normalize_email
@@ -7,6 +10,33 @@ from .mailhunt_templates import link_draft,reserve_template,finish_template
 from .mailhunt_gmail import account_email,SENDER_NAME
 from .mailhunt_optout import sync_one
 from .mailhunt_workflow import review_batch
+
+UNSUBSCRIBE_LABEL="Відписатись від маркетингових повідомлень"
+
+def add_marketing_content(message,body,url):
+    # HTML is generated from plain text, never interpreted as user-supplied markup.
+    parsed=urlsplit(url)
+    if parsed.scheme!="https" or not parsed.hostname or parsed.username or parsed.password or any(c in url for c in "\r\n"):
+        raise ValueError("Некоректне HTTPS-посилання відписки")
+    message.set_content(body+"\n\n"+UNSUBSCRIBE_LABEL+":\n"+url)
+    parts=[]
+    position=0
+    for match in re.finditer(r'https?://[^\s<>"]+',body):
+        parts.append(escape(body[position:match.start()]))
+        link=match.group().rstrip(".,;:!?)]")
+        parts.append('<a href="'+escape(link,quote=True)+'" style="color:#24528a;text-decoration:underline">'+escape(link)+'</a>')
+        parts.append(escape(match.group()[len(link):]))
+        position=match.end()
+    parts.append(escape(body[position:]))
+    content="".join(parts).replace("\r\n","\n").replace("\r","\n").replace("\n","<br>\n")
+    html=(
+        '<!doctype html><html lang="uk"><body style="margin:0;padding:0;font-family:Arial,sans-serif;font-size:14px;line-height:1.5;color:#222">'
+        '<div style="max-width:720px">'+content+'</div>'
+        '<div style="margin-top:24px"><a href="'+escape(url,quote=True)+'" '
+        'style="display:inline-block;background-color:#f5f5f5;border:1px solid #c7c7c7;border-radius:5px;'
+        'padding:7px 12px;font-family:Arial,sans-serif;font-size:12px;line-height:1.4;color:#404040;text-decoration:none">'
+        +UNSUBSCRIBE_LABEL+'</a></div></body></html>')
+    message.add_alternative(html,subtype="html")
 
 def send_reviewed_batch(con,credentials,sender,review,client,session=None):
     from google.auth.transport.requests import AuthorizedSession
@@ -39,7 +69,7 @@ def send_reviewed_batch(con,credentials,sender,review,client,session=None):
             message["Subject"]=review["subject"]
             message["List-Unsubscribe"]="<"+url+">"
             message["List-Unsubscribe-Post"]="List-Unsubscribe=One-Click"
-            message.set_content(review["body"]+"\n\nВідписатися від маркетингових повідомлень POLSKI BRAMY:\n"+url)
+            add_marketing_content(message,review["body"],url)
             raw=base64.urlsafe_b64encode(message.as_bytes()).decode()
             with con:
                 blocked=sync_one(con,client,email)
