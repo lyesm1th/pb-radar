@@ -32,7 +32,7 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
     box=ctk.CTkFrame(panel)
     box.pack(fill="x",pady=5)
     table=ttk.Treeview(box,columns=("mark","company","email","crm","status","last_email"),show="headings",height=11,selectmode="none")
-    for k,label,w in zip(("mark","company","email","crm","status","last_email"),("✓","Компанія","Email","Джерело","Статус","Останній лист CRM"),(36,160,210,100,180,150)):
+    for k,label,w in zip(("mark","company","email","crm","status","last_email"),("✓","Компанія","Email","Джерело","Згода на новини","Останній лист CRM"),(36,160,210,100,180,150)):
         table.heading(k,text=label); table.column(k,width=w)
     scroll=ttk.Scrollbar(box,orient="vertical",command=table.yview)
     table.configure(yscrollcommand=scroll.set)
@@ -48,6 +48,18 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
     if view=="queue": output.pack(fill="x",pady=5)
     output.configure(state="disabled")
     records={}; template_ids={}; busy=[False]; checked=set(); displayed={}
+    def grant(address):
+        from .mailhunt_consent import confirm_newsletter
+        row=displayed[address]
+        if row["status"] in ("Погоджено маркетинг","Стоп-лист"): return
+        try:
+            with closing(connect_db()) as con:
+                prepare(con)
+                with con:
+                    confirm_newsletter(con,address,row["company"],row["source"],"manual","Оператор підтвердив фактичну згоду адресата на отримання новин.")
+            refresh()
+        except ValueError as exc:
+            messagebox.showerror("MailHunt",str(exc),parent=win)
     def mark_count():
         state.configure(text=f"Записів: {len(records)} · вибрано: {len(checked & set(records.values()))}")
     def click(event):
@@ -55,6 +67,9 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
         key=table.identify_row(event.y)
         if key not in records: return
         address=records[key]
+        if table.identify_column(event.x)=="#5":
+            grant(address)
+            return "break"
         if address in checked: checked.remove(address)
         else: checked.add(address)
         table.set(key,"mark","☑" if address in checked else "☐")
@@ -91,7 +106,7 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
         for i,r in enumerate(data):
             key=str(i); records[key]=r["email"]
             displayed[r["email"]]=r
-            table.insert("","end",iid=key,values=("☑" if r["email"] in checked else "☐",r["company"],r["email"],"Bitrix24" if r["crm"] else "LeadHunt / інше",r["status"],r["last_email"] or "—"))
+            table.insert("","end",iid=key,values=("☑" if r["email"] in checked else "☐",r["company"],r["email"],"Bitrix24" if r["crm"] else "LeadHunt / інше",("☑ Отримано" if r["status"]=="Погоджено маркетинг" else "Стоп-лист" if r["status"]=="Стоп-лист" else "☐ Отримано згоду"),r["last_email"] or "—"))
         checked.intersection_update(records.values())
         mark_count()
     def selected():
@@ -170,6 +185,14 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
         items=selected()
         if len(items)!=1: messagebox.showinfo("MailHunt","Виберіть один контакт",parent=win); return
         if on_edit: on_edit(displayed[items[0]])
+    def consent():
+        if busy[0]: return
+        items=selected()
+        if len(items)>1:
+            messagebox.showinfo("MailHunt","Виберіть один контакт або зніміть вибір для нової адреси.",parent=win); return
+        from .mailhunt_consent_ui import open_consent
+        row=displayed[items[0]] if items else {}
+        open_consent(win,row.get("company",""),row.get("source",""),items,on_saved=refresh)
     buttons=[("Оновити",refresh),("Вибрати всі",select_all),("Зняти вибір",clear_selection)]
     if view=="contacts":
         buttons += [("Додати до черги",modify),("Картка",edit)]
@@ -177,6 +200,9 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
     else: buttons += [("Прибрати з черги",lambda:modify(True))]
     for label,cmd in buttons:
         ctk.CTkButton(actions,text=label,width=100,command=cmd).pack(side="left",padx=3)
+    consent_bar=ctk.CTkFrame(panel,fg_color="transparent")
+    consent_bar.pack(fill="x",before=box,pady=4)
+    ctk.CTkButton(consent_bar,text="Нова адреса / згода",command=consent).pack(side="left",padx=3)
     if view=="queue":
         commands=ctk.CTkFrame(panel,fg_color="transparent")
         commands.pack(fill="x",before=output,pady=5)

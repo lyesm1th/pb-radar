@@ -108,6 +108,7 @@ def build_gmail_settings(win,panel):
         b=ctk.CTkButton(frame,text=label,command=callback)
         b.pack(anchor="w",padx=12,pady=5)
         buttons.append(b)
+    return test
 
 
 def build_gmail_draft_send(win,panel,get_draft_id):
