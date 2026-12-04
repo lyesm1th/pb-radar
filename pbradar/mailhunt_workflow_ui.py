@@ -23,7 +23,7 @@ def prepare(con):
 def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=None):
     ctk.CTkLabel(panel,text="База email" if view=="contacts" else "Черга відправлення",font=(ctk.FONT,20,"bold")).pack(anchor="w",pady=8)
     ctk.CTkLabel(panel,text="Виберіть адреси і додайте до черги." if view=="contacts" else "Оберіть шаблон та до 30 погоджених адрес для послідовного надсилання.",wraplength=760).pack(anchor="w")
-    mode=ctk.CTkOptionMenu(panel,values=["Усі контакти","Клієнти CRM","Інші контакти","Є згода","Очікують згоди","Стоп-лист"] if view=="contacts" else ["У роботі","Є згода","Очікують згоди","Стоп-лист"])
+    mode=ctk.CTkOptionMenu(panel,values=["Усі контакти","Клієнти CRM","Історія листування CRM","Інші контакти","Є згода","Очікують згоди","Стоп-лист"] if view=="contacts" else ["У роботі","Є згода","Очікують згоди","Стоп-лист"])
     mode.pack(anchor="w",pady=5)
     search=ctk.CTkEntry(panel,placeholder_text="Компанія або email")
     search.pack(fill="x",pady=5)
@@ -31,8 +31,8 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
     actions.pack(fill="x",pady=5)
     box=ctk.CTkFrame(panel)
     box.pack(fill="x",pady=5)
-    table=ttk.Treeview(box,columns=("mark","company","email","crm","status"),show="headings",height=11,selectmode="none")
-    for k,label,w in zip(("mark","company","email","crm","status"),("✓","Компанія","Email","Джерело","Статус"),(40,180,220,110,210)):
+    table=ttk.Treeview(box,columns=("mark","company","email","crm","status","last_email"),show="headings",height=11,selectmode="none")
+    for k,label,w in zip(("mark","company","email","crm","status","last_email"),("✓","Компанія","Email","Джерело","Статус","Останній лист CRM"),(36,160,210,100,180,150)):
         table.heading(k,text=label); table.column(k,width=w)
     scroll=ttk.Scrollbar(box,orient="vertical",command=table.yview)
     table.configure(yscrollcommand=scroll.set)
@@ -80,6 +80,7 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
         needle=search.get().strip().casefold()
         choice=mode.get()
         data=[r for r in data if (choice!="Клієнти CRM" or r["crm"]) and (choice!="Інші контакти" or not r["crm"]) and needle in (r["company"]+" "+r["email"]).casefold()]
+        if choice=="Історія листування CRM": data=[r for r in data if r["last_email"]]
         statuses={"Є згода":"Погоджено маркетинг","Очікують згоди":"Очікує згоди","Стоп-лист":"Стоп-лист"}
         if choice in statuses: data=[r for r in data if r["status"]==statuses[choice]]
         old=menu.get()
@@ -90,7 +91,7 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
         for i,r in enumerate(data):
             key=str(i); records[key]=r["email"]
             displayed[r["email"]]=r
-            table.insert("","end",iid=key,values=("☑" if r["email"] in checked else "☐",r["company"],r["email"],"Bitrix24" if r["crm"] else "LeadHunt / інше",r["status"]))
+            table.insert("","end",iid=key,values=("☑" if r["email"] in checked else "☐",r["company"],r["email"],"Bitrix24" if r["crm"] else "LeadHunt / інше",r["status"],r["last_email"] or "—"))
         checked.intersection_update(records.values())
         mark_count()
     def selected():
