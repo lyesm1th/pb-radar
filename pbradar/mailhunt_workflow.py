@@ -40,7 +40,7 @@ def remove_work(con,addresses):
         con.execute("DELETE FROM mh_work_email WHERE email=?",(normalize_email(email),))
 
 def work_rows(con,only_work=False):
-    return [dict(email=r[0],company=r[1],source=r[2],crm=bool(r[3]),work=bool(r[4]),status=r[5])
+    rows=[dict(email=r[0],company=r[1],source=r[2],crm=bool(r[3]),work=bool(r[4]),status=r[5],last_email="")
             for r in con.execute("""SELECT a.email,a.company,a.source,
             EXISTS(SELECT 1 FROM mh_crm_membership c WHERE c.email=a.email),
             EXISTS(SELECT 1 FROM mh_work_email w WHERE w.email=a.email),
@@ -50,6 +50,16 @@ def work_rows(con,only_work=False):
             ELSE 'Очікує згоди' END
             FROM mh_addresses a WHERE (?=0 OR EXISTS(SELECT 1 FROM mh_work_email w WHERE w.email=a.email))
             ORDER BY a.company,a.email""",(int(only_work),))]
+    if con.execute("SELECT 1 FROM sqlite_master WHERE type=\'table\' AND name=\'mh_crm_clients\'").fetchone():
+        import json
+        history={}
+        for email,payload in con.execute("SELECT email,payload FROM mh_crm_clients"):
+            item=json.loads(payload)
+            if item.get("email_activity_id"):
+                value=item.get("last_email") or "Є лист CRM"
+                history[email.casefold()]=max(history.get(email.casefold(),""),value)
+        for row in rows: row["last_email"]=history.get(row["email"].casefold(),"")
+    return rows
 
 def review_batch(con,addresses,template_id):
     addresses=unique_addresses(addresses)
