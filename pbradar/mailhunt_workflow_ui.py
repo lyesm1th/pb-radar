@@ -170,6 +170,14 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
         items=selected()
         if len(items)!=1: messagebox.showinfo("MailHunt","Виберіть один контакт",parent=win); return
         if on_edit: on_edit(displayed[items[0]])
+    def consent():
+        if busy[0]: return
+        items=selected()
+        if len(items)>1:
+            messagebox.showinfo("MailHunt","Виберіть один контакт або зніміть вибір для нової адреси.",parent=win); return
+        from .mailhunt_consent_ui import open_consent
+        row=displayed[items[0]] if items else {}
+        open_consent(win,row.get("company",""),row.get("source",""),items,on_saved=refresh)
     buttons=[("Оновити",refresh),("Вибрати всі",select_all),("Зняти вибір",clear_selection)]
     if view=="contacts":
         buttons += [("Додати до черги",modify),("Картка",edit)]
@@ -177,6 +185,9 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
     else: buttons += [("Прибрати з черги",lambda:modify(True))]
     for label,cmd in buttons:
         ctk.CTkButton(actions,text=label,width=100,command=cmd).pack(side="left",padx=3)
+    consent_bar=ctk.CTkFrame(panel,fg_color="transparent")
+    consent_bar.pack(fill="x",before=box,pady=4)
+    ctk.CTkButton(consent_bar,text="Зафіксувати згоду",command=consent).pack(side="left",padx=3)
     if view=="queue":
         commands=ctk.CTkFrame(panel,fg_color="transparent")
         commands.pack(fill="x",before=output,pady=5)
