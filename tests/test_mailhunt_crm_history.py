@@ -2,7 +2,7 @@ import sqlite3
 import unittest
 from unittest.mock import Mock
 from pbradar.mailhunt_crm_history import init_crm_history,sync_draft
-from pbradar.mailhunt import init_schema,save_address,save_draft
+from pbradar.mailhunt import init_schema,save_address,save_draft,record_permission
 from pbradar.mailhunt_gmail import init_individual_log
 from pbradar.mailhunt_templates import init_templates,link_draft,reserve_template,finish_template
 
@@ -12,6 +12,7 @@ class CRMHistoryTests(unittest.TestCase):
         init_schema(self.con); init_individual_log(self.con)
         init_templates(self.con); init_crm_history(self.con)
         save_address(self.con,"office@example.com")
+        record_permission(self.con,"office@example.com","marketing_opt_in","Documented test consent")
         self.draft=save_draft(self.con,"office@example.com","News","Text")
         link_draft(self.con,self.draft,"introduction")
         reserve_template(self.con,self.draft,"office@example.com")
