@@ -132,7 +132,8 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
             prepare(con)
             return review_batch(con,selected(),template_ids.get(menu.get(),""))
     def describe(r):
-        return "Тема: "+r["subject"]+"\n\n"+r["body"]+"\n\n[Персональне HTTPS-посилання відписки додається автоматично]\n\nГотові:\n"+"\n".join(r["ready"])+"\n\nВиключені:\n"+"\n".join(a+" — "+b for a,b in r["excluded"])
+        from .mailhunt_attachments import describe_files
+        return describe_files(r["files"],r["logo"])+"\n\n"+ "Тема: "+r["subject"]+"\n\n"+r["body"]+"\n\n[Персональне HTTPS-посилання відписки додається автоматично]\n\nГотові:\n"+"\n".join(r["ready"])+"\n\nВиключені:\n"+"\n".join(a+" — "+b for a,b in r["excluded"])
     def run(send=False):
         if busy[0]: return
         try:
