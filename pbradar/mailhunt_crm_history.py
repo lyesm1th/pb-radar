@@ -1,6 +1,5 @@
 """Log accepted marketing sends in existing Bitrix leads only. Never send mail via CRM."""
 import hashlib
-from urllib.parse import urlsplit
 from .core import read_setting
 from .bitrix_sync import Bitrix,unseal,positive_id
 from .mailhunt import normalize_email,now
@@ -61,18 +60,25 @@ def sync_draft(con,api,draft):
                 mark(con,draft,portal,"synced",lead,positive_id(c["ID"])); return "synced"
         # If a write previously had an uncertain outcome, don't issue another write.
         if previous and previous[1] in ("writing","unknown"):
-            mark(con,draft,portal,"unknown",lead); return "unknown"
+            return "unknown"
         note=f"MailHunt — маркетинговий лист надіслано (прийнято Gmail)\nДата: {created}\nКому: {email}\nВід: {sender}\nТема: {subject}\nШаблон: {campaign or '—'}\n\n{body}\n\n{marker}"
-        mark(con,draft,portal,"writing",lead)
+        # Atomically claim a pending event before making any CRM write.
+        # A second sync worker must never send the same comment concurrently.
+        with con:
+            claimed=con.execute("""UPDATE mh_crm_history SET portal=?,status='writing',lead_id=?,updated_at=?
+                WHERE draft_id=? AND status IN ('pending','retry') AND (portal='' OR portal=?)""",
+                (portal,lead,now(),draft,portal)).rowcount
+        if not claimed: return "unknown"
         try:
             comment=positive_id(api.call("crm.timeline.comment.add",fields={"ENTITY_ID":lead,"ENTITY_TYPE":"lead","COMMENT":note}))
         except Exception:
             mark(con,draft,portal,"unknown",lead); return "unknown"
         mark(con,draft,portal,"synced",lead,comment); return "synced"
     except Exception:
-        if previous and previous[1] in ("writing","unknown"):
-            mark(con,draft,portal,"unknown",lead); return "unknown"
-        mark(con,draft,portal,"retry",lead); return "retry"
+        if previous and previous[1] in ("writing","unknown"): return "unknown"
+        with con:
+            con.execute("UPDATE mh_crm_history SET status='retry',portal=?,lead_id=?,updated_at=? WHERE draft_id=? AND status IN ('pending','retry')",(portal,lead,now(),draft))
+        return "retry"
 
 def sync_pending(con):
     """Process new batch events only; no historical backfill without explicit request."""
