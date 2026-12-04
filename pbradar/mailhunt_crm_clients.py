@@ -21,7 +21,7 @@ def init_clients(con):
         email TEXT NOT NULL COLLATE NOCASE, payload TEXT NOT NULL,
         PRIMARY KEY(portal,kind,entity_id,email))""")
 
-def collect_clients(api,mine=True):
+def collect_clients(api,mine=True,progress=None):
     manager=str(api.profile()["ID"])
     owners={}
     companies={}
@@ -30,7 +30,14 @@ def collect_clients(api,mine=True):
     result=[]
     filters={"ASSIGNED_BY_ID":int(manager)} if mine else {}
     for kind,fields in FIELDS.items():
-        for r in api.rows("crm."+kind+".list",filter=filters,select=COMMON+fields,order={"ID":"ASC"}):
+        # Page all accessible cards with email; retain legacy field compatibility.
+        if progress: progress(f"Bitrix24: {kind}…")
+        try:
+            records=list(api.rows("crm."+kind+".list",filter={**filters,"HAS_EMAIL":"Y"},select=COMMON+fields,order={"ID":"ASC"}))
+        except SyncError:
+            records=list(api.rows("crm."+kind+".list",filter=filters,select=[x for x in COMMON if x!="LAST_COMMUNICATION_TIME"]+fields,order={"ID":"ASC"}))
+        for position,r in enumerate(records,1):
+            if progress and position%25==0: progress(f"Bitrix24: {kind} {position}/{len(records)} · адрес {len(result)}")
             if mine and str(r.get("ASSIGNED_BY_ID"))!=manager: continue
             if not str(r.get("ID","")).isdigit(): continue
             entity_id=int(r["ID"])
@@ -73,11 +80,43 @@ def collect_clients(api,mine=True):
                     owner_id=str(r.get("ASSIGNED_BY_ID") or ""),stage=stages.get(stage,stage),
                     category=str(r.get("INDUSTRY") or r.get("COMPANY_TYPE") or r.get("TYPE_ID") or ""),
                     last=last,evidence=evidence,checked_at=now()))
+    # Match actual outbound mail to the exact address, not merely a call or a CRM date.
+    by_owner={}
+    for r in result:
+        r["last_email"]=""
+        r["email_activity_id"]=""
+        r["email_history_status"]="Не підтверджено"
+        by_owner.setdefault((OWNER[r["kind"]],str(r["entity_id"])),[]).append(r)
+    if progress: progress("Bitrix24: історія вихідних листів…")
+    try:
+        for event in api.rows("crm.activity.list",filter={"TYPE_ID":4,"DIRECTION":2,"COMPLETED":"Y"},
+                select=["ID","OWNER_ID","OWNER_TYPE_ID","TYPE_ID","DIRECTION","COMPLETED","START_TIME","COMMUNICATIONS"],order={"START_TIME":"DESC","ID":"DESC"}):
+            if str(event.get("TYPE_ID"))!="4" or str(event.get("DIRECTION"))!="2" or event.get("COMPLETED")!="Y": continue
+            matches=by_owner.get((int(event.get("OWNER_TYPE_ID") or 0),str(event.get("OWNER_ID"))),[])
+            addresses=set()
+            for comm in event.get("COMMUNICATIONS") or []:
+                try:
+                    if comm.get("TYPE")=="EMAIL": addresses.add(normalize_email(comm["VALUE"]).casefold())
+                except (ValueError,KeyError,TypeError,AttributeError): pass
+            for r in matches:
+                if r["email"].casefold() in addresses and not r["email_activity_id"] and event.get("ID"):
+                    r["last_email"]=str(event.get("START_TIME") or "")
+                    r["email_activity_id"]=str(event["ID"])
+                    r["email_history_status"]="Є вихідний лист CRM"
+    except (SyncError,TypeError,ValueError,AttributeError):
+        for r in result:
+            if not r["email_activity_id"]: r["email_history_status"]="Історія листів недоступна"
     return result
 
-def save_snapshot(con,portal,rows):
+def save_snapshot(con,portal,rows,mine=False,manager=None):
     if any(r["portal"]!=portal for r in rows): raise ValueError("Невірний портал")
-    con.execute("DELETE FROM mh_crm_clients WHERE portal=?",(portal,))
+    if mine:
+        if not manager: raise ValueError("Потрібен ID менеджера")
+        for kind,entity_id,email,payload in con.execute("SELECT kind,entity_id,email,payload FROM mh_crm_clients WHERE portal=?",(portal,)).fetchall():
+            if str(json.loads(payload).get("owner_id"))==str(manager):
+                con.execute("DELETE FROM mh_crm_clients WHERE portal=? AND kind=? AND entity_id=? AND email=?",(portal,kind,entity_id,email))
+    else:
+        con.execute("DELETE FROM mh_crm_clients WHERE portal=?",(portal,))
     con.executemany("INSERT OR REPLACE INTO mh_crm_clients VALUES(?,?,?,?,?)",
         [(portal,r["kind"],r["entity_id"],r["email"],json.dumps(r,ensure_ascii=False)) for r in rows])
 

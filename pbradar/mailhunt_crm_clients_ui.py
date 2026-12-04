@@ -13,14 +13,15 @@ from .mailhunt_workflow import init_workflow,import_crm_contacts
 
 LABELS={"lead":"Лід","contact":"Контакт","company":"Компанія"}
 
-def build_crm_clients(win,panel,on_open):
+def build_crm_clients(win,panel,on_open,on_import=None):
     ctk.CTkLabel(panel,text="Клієнти Bitrix24",font=(ctk.FONT,20,"bold")).pack(anchor="w",pady=8)
     ctk.CTkLabel(panel,text="Окрема група наявних CRM-записів з email. Комунікація в CRM не є автоматичною згодою на розсилку.",wraplength=750).pack(anchor="w")
     controls=ctk.CTkFrame(panel,fg_color="transparent")
     controls.pack(fill="x",pady=6)
     scope=ctk.CTkOptionMenu(controls,values=["Мої записи","Усі доступні вебхуку"])
+    scope.set("Усі доступні вебхуку")
     scope.pack(side="left",padx=4)
-    history=ctk.CTkOptionMenu(controls,values=["Є історія комунікації","Усі з email","Історію не підтверджено"])
+    history=ctk.CTkOptionMenu(controls,values=["Є історія листування","Усі з email","Є історія комунікації","Історію не підтверджено"])
     history.pack(side="left",padx=4)
     search=ctk.CTkEntry(panel,placeholder_text="Пошук: компанія, ПІБ, email, телефон, менеджер")
     search.pack(fill="x",pady=6)
@@ -30,7 +31,7 @@ def build_crm_clients(win,panel,on_open):
     box.pack(fill="x",pady=8)
     columns=("company","email","kind","owner","last")
     tree=ttk.Treeview(box,columns=columns,show="headings",height=13,selectmode="browse")
-    for key,label,width in zip(columns,("Компанія / контакт","Email","Тип","Менеджер","Комунікація"),(200,220,80,140,155)):
+    for key,label,width in zip(columns,("Компанія / контакт","Email","Тип","Менеджер","Останній лист CRM"),(200,220,80,140,155)):
         tree.heading(key,text=label)
         tree.column(key,width=width,minwidth=65)
     ys=ttk.Scrollbar(box,orient="vertical",command=tree.yview)
@@ -55,7 +56,7 @@ def build_crm_clients(win,panel,on_open):
             fields=[("Компанія",r["company"]),("Контакт",r["person"]),("Посада",r["post"]),
                     ("Назва картки",r["title"]),("Email",r["email"]),("Телефони",", ".join(r["phones"])),
                     ("Менеджер",r["owner"]),("Стадія",r["stage"]),("Тип / галузь CRM",r["category"]),
-                    ("Комунікація",r["last"]),("Джерело історії",r["evidence"]),
+                    ("Комунікація",r["last"]),("Джерело історії",r["evidence"]),("Останній вихідний лист",r.get("last_email","")),("Активність листа",r.get("email_activity_id","")),("Історія листів",r.get("email_history_status","Не перевірено")),
                     ("CRM",f'{r["portal"]} | {LABELS[r["kind"]]} #{r["entity_id"]}'),("Оновлено",r["checked_at"])]
             detail.insert("1.0","\n".join(k+": "+(v or "Не вказано") for k,v in fields))
         detail.configure(state="disabled")
@@ -63,13 +64,14 @@ def build_crm_clients(win,panel,on_open):
         with closing(connect_db()) as con:
             init_clients(con)
             data=read_clients(con,search.get(),contacted_only=history.get()=="Є історія комунікації")
-        if history.get()=="Історію не підтверджено": data=[r for r in data if not r["last"]]
+        if history.get()=="Є історія листування": data=[r for r in data if r.get("email_activity_id")]
+        if history.get()=="Історію не підтверджено": data=[r for r in data if not r["last"] and not r.get("email_activity_id")]
         tree.delete(*tree.get_children())
         rows.clear()
         for i,r in enumerate(data):
             key=str(i)
             rows[key]=r
-            tree.insert("","end",iid=key,values=(r["company"] or r["person"] or r["title"],r["email"],LABELS[r["kind"]],r["owner"],r["last"] or "Не підтверджено"))
+            tree.insert("","end",iid=key,values=(r["company"] or r["person"] or r["title"],r["email"],LABELS[r["kind"]],r["owner"],r.get("last_email") or r.get("email_history_status","Не перевірено")))
         state.configure(text=f'Записів: {len(data)} | Унікальних email: {len({r["email"].casefold() for r in data})}. Дані з локальної копії.')
         show_detail()
     def open_contact():
@@ -96,13 +98,14 @@ def build_crm_clients(win,panel,on_open):
                     results.put(("error","Спочатку налаштуйте вебхук Bitrix24 у LeadHunt"))
                     return
                 api=Bitrix(unseal(encrypted))
-                data=collect_clients(api,mine)
+                manager=str(api.profile()["ID"]) if mine else None
+                data=collect_clients(api,mine,progress=lambda msg:results.put(("progress",msg)))
                 with closing(connect_db()) as con:
                     init_schema(con)
                     with con:
                         init_clients(con)
                         init_workflow(con)
-                        save_snapshot(con,api.portal,data)
+                        save_snapshot(con,api.portal,data,mine=mine,manager=manager)
                         import_crm_contacts(con,data)
                 results.put(("ok",len(data)))
             except (SyncError,ValueError,TypeError,AttributeError):
@@ -116,8 +119,14 @@ def build_crm_clients(win,panel,on_open):
             except queue.Empty:
                 win.after(200,poll)
                 return
+            if kind=="progress":
+                state.configure(text=msg)
+                win.after(200,poll)
+                return
             button.configure(state="normal")
-            if kind=="ok": refresh()
+            if kind=="ok":
+                refresh()
+                if on_import: on_import()
             else: state.configure(text=msg)
         threading.Thread(target=work,daemon=True).start()
         win.after(200,poll)
