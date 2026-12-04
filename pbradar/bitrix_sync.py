@@ -81,6 +81,9 @@ class Bitrix:
             if response.status_code != 200 or not isinstance(data, dict) or data.get("error") or "result" not in data:
                 code = str(data.get("error", "")) if isinstance(data, dict) else ""
                 code = code if re.fullmatch(r"[A-Za-z0-9_]{1,80}", code) else "API_ERROR"
+                description = str(data.get("error_description", "")).strip().casefold() if isinstance(data, dict) else ""
+                if description.rstrip(".") in ("access denied", "доступ запрещен", "доступ запрещён", "доступ заборонено"):
+                    code = "ACCESS_DENIED"
                 raise SyncError(f"{method}: {code} (HTTP {response.status_code})")
             return data
         except (requests.RequestException, ValueError):
@@ -363,14 +366,15 @@ def apply(api, row, manager, approved, allow_create=False, before_create=None):
                        if fresh["previous"].get(key) != value})
         if fresh["owner"] == str(manager):
             fields.pop("ASSIGNED_BY_ID")
-        if fields and api.call("crm.lead.update", id=lead_id, fields=fields) is not True:
-            raise SyncError("Не підтверджено оновлення ліда")
     note = note_text(row, manager)
+    needs_comment = False
     if note:
-        comments = api.rows("crm.timeline.comment.list", filter={"ENTITY_ID": lead_id, "ENTITY_TYPE": "lead"},
-                            select=["ID", "COMMENT"])
-        if not any(comment_matches(c.get("COMMENT", ""), note) for c in comments):
-            positive_id(api.call("crm.timeline.comment.add", fields={"ENTITY_ID": lead_id, "ENTITY_TYPE": "lead", "COMMENT": note}))
+        try:
+            comments = list(api.rows("crm.timeline.comment.list", filter={"ENTITY_ID": lead_id, "ENTITY_TYPE": "lead"},
+                                select=["ID", "COMMENT"]))
+        except SyncError as exc:
+            raise SyncError(f"Лід #{lead_id}: не вдалося прочитати таймлайн. Перевірте права користувача вебхука на цей лід. Поля наявного ліда цією спробою не змінено. {exc}") from None
+        needs_comment = not any(comment_matches(c.get("COMMENT", ""), note) for c in comments)
     # Keep recognizing active reminders from older installations; update in place.
     activities_by_id = {}
     for subject in (TODO_TITLE, LEGACY_TODO_TITLE):
@@ -384,6 +388,10 @@ def apply(api, row, manager, approved, allow_create=False, before_create=None):
     if len(activities) > 1:
         raise SyncError(f"Лід #{lead_id}: кілька нагадувань LeadHunt; перевірте вручну.")
     followup = row.get("next_contact_date")
+    if not followup and activities:
+        raise SyncError(f"Лід #{lead_id}: раніше запланований контакт не видалено; перевірте його в CRM.")
+    if needs_comment:
+        positive_id(api.call("crm.timeline.comment.add", fields={"ENTITY_ID": lead_id, "ENTITY_TYPE": "lead", "COMMENT": note}))
     if followup:
         # Date-only UI; use the workstation's local timezone and end of workday.
         deadline = dt.datetime.combine(dt.date.fromisoformat(followup), dt.time(18)).astimezone().isoformat()
@@ -396,6 +404,8 @@ def apply(api, row, manager, approved, allow_create=False, before_create=None):
         if not isinstance(result, dict):
             raise SyncError("Не підтверджено запис нагадування.")
         positive_id(result.get("id"))
-    elif activities:
-        raise SyncError(f"Лід #{lead_id}: раніше запланований контакт не видалено; перевірте його в CRM.")
+    # Reassignment can remove the webhook user's access. Write fields and owner last.
+    if fresh["action"] == "update" and fields:
+        if api.call("crm.lead.update", id=lead_id, fields=fields) is not True:
+            raise SyncError(f"Лід #{lead_id}: коментар / нагадування могли бути записані; оновлення полів не підтверджено.")
     return lead_id
