@@ -88,7 +88,7 @@ def read_logo(con):
 def describe_files(files,logo=None):
     return "Вкладення: "+(", ".join(f"{n} ({'в листі' if is_inline(m) else 'файл'}, {len(d)/1_000_000:.2f} МБ)" for n,m,d in files) or "немає")+f"\nЗагалом: {sum(len(d) for n,m,d in files)/1_000_000:.2f} МБ"+("\nЛоготип у підписі" if logo else "")
 
-def attach(message,files,logo=None):
+def attach(message,files,logo=None,positioned=False):
     validate(list(files)+([logo] if logo else []))
     inline=[(n,m,d) for n,m,d in files if is_inline(m)]
     if logo or inline:
@@ -105,7 +105,7 @@ def attach(message,files,logo=None):
         # Place below signature, before the unsubscribe footer in marketing mail.
         anchor='<div style="margin-top:24px">'
         content=content.replace(anchor,tag+anchor,1) if anchor in content else content.replace("</body>",tag+"</body>",1)
-        html.set_content(content,subtype="html")
+        if not positioned: html.set_content(content,subtype="html")
         for i,(n,m,d) in enumerate(inline):
             html.add_related(d,maintype="image",subtype="jpeg",cid=f"<mailhunt-image-{i}>",filename=n,disposition="inline")
         if logo: html.add_related(logo[2],maintype="image",subtype="png",cid="<mailhunt-signature-logo>",filename="logo.png",disposition="inline")

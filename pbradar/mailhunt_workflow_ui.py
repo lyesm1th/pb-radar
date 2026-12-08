@@ -48,6 +48,32 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
         body.pack(fill="x",pady=5)
         from .mailhunt_attachments_ui import build_files
         get_files,set_files=build_files(win,panel)
+        visual=[None]
+        visual_files=[None]
+        def open_visual():
+            from .mailhunt_design_ui import open_design
+            from .mailhunt_attachments import read_logo
+            with closing(connect_db()) as con: logo=read_logo(con)
+            def apply_design(value,files):
+                from .mailhunt_design import plain
+                visual[0]=value
+                visual_files[0]=list(files)
+                body.configure(state="normal")
+                body.delete("1.0","end");body.insert("1.0",plain(value))
+                body.configure(state="disabled")
+                set_files(files)
+                design_status.configure(text="Візуальний макет активний")
+            open_design(win,visual[0] or body.get("1.0","end-1c"),visual_files[0] if visual[0] else get_files(),logo,apply_design)
+        def reset_visual():
+            if visual[0] and not messagebox.askyesno("MailHunt","Перейти до звичайного тексту без оформлення?",parent=win):return
+            visual[0]=None
+            visual_files[0]=None
+            body.configure(state="normal")
+            design_status.configure(text="Звичайний лист")
+        design_status=ctk.CTkLabel(panel,text="Звичайний лист")
+        design_status.pack(anchor="w")
+        ctk.CTkButton(panel,text="Візуальний конструктор",command=open_visual).pack(anchor="w",pady=4)
+        ctk.CTkButton(panel,text="Звичайний текст",command=reset_visual).pack(anchor="w",pady=4)
     state=ctk.CTkLabel(panel,text="",wraplength=760)
     state.pack(anchor="w",pady=5)
     output=ctk.CTkTextbox(panel,height=160)
@@ -144,6 +170,10 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
         if (subject.get() or body.get("1.0","end-1c") or get_files()) and not messagebox.askyesno("MailHunt","Замінити поточний текст і вкладення?",parent=win):
             menu.set(next((n for n,k in template_ids.items() if k==loaded_template[0]),"Новий лист"))
             return
+        visual[0]=None
+        visual_files[0]=None
+        body.configure(state="normal")
+        design_status.configure(text="Звичайний лист")
         subject.delete(0,"end"); body.delete("1.0","end")
         loaded_template[0]=row["id"] if row else None
         if row:
@@ -156,11 +186,14 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
             prepare(con)
             from .mailhunt_composer import composer_key
             with con:
-                key=composer_key(con,subject.get(),body.get("1.0","end-1c"),get_files(),loaded_template[0])
+                if visual[0] and get_files()!=visual_files[0]:
+                    raise ValueError("Вкладення змінено поза редактором. Відкрийте візуальний конструктор та застосуйте макет повторно.")
+                key=composer_key(con,subject.get(),visual[0] or body.get("1.0","end-1c"),get_files(),loaded_template[0])
             return review_batch(con,selected(),key,repeats)
     def describe(r):
         from .mailhunt_attachments import describe_files
-        return describe_files(r["files"],r["logo"])+"\n\n"+ "Тема: "+r["subject"]+"\n\n"+r["body"]+"\n\n[Персональне HTTPS-посилання відписки додається автоматично]\n\nГотові:\n"+"\n".join(r["ready"])+"\n\nВиключені:\n"+"\n".join(a+" — "+b for a,b in r["excluded"])
+        from .mailhunt_design import plain
+        return describe_files(r["files"],r["logo"])+"\n\n"+ "Тема: "+r["subject"]+"\n\n"+plain(r["body"])+"\n\n[Персональне HTTPS-посилання відписки додається автоматично]\n\nГотові:\n"+"\n".join(r["ready"])+"\n\nВиключені:\n"+"\n".join(a+" — "+b for a,b in r["excluded"])
     def run(send=False,review=None):
         if busy[0]: return
         try:

@@ -29,6 +29,8 @@ def sync_draft(con,api,draft):
         WHERE g.draft_id=? AND g.status='accepted'""",(draft,)).fetchone()
     if not row or not row[2]: return "not_accepted"
     sender,email,mid,created,subject,body,campaign=row
+    from .mailhunt_design import plain
+    body=plain(body)
     email=normalize_email(email)
     portal=api.portal
     previous=con.execute("SELECT portal,status,lead_id FROM mh_crm_history WHERE draft_id=?",(draft,)).fetchone()
