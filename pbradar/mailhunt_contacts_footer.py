@@ -36,12 +36,22 @@ def normalize(items):
     return out
 
 def render(items):
-    rows=[]
+    direct=[]; social=[]
     for item in normalize(items):
-        if not item["url"]:continue
+        if not item["url"] or not item["enabled"]:continue
         k=item["kind"];label=escape(item["label"]);url=escape(item["url"],quote=True)
-        rows.append(f'<a href="{url}" style="display:inline-block;margin:5px 18px 5px 0;color:#252525;font-size:13px;line-height:28px;text-decoration:none"><img src="cid:mailhunt-contact-{k}" alt="" width="24" height="24" style="vertical-align:middle;margin-right:7px">{label}</a>')
-    return '<div style="margin:6px 0 12px;line-height:2">'+''.join(rows)+'</div>'
+        title=escape(item["label"],quote=True)
+        pic=f'<img src="cid:mailhunt-contact-{k}" alt="{title}" width="22" height="22" style="display:block;width:22px;height:22px;border:0">'
+        if k in ("phone","website","email","other"):
+            # Non-breaking spaces prevent the telephone number from collapsing into a narrow column.
+            label=label.replace(" ","&nbsp;") if k=="phone" else label
+            direct.append('<td valign="middle" style="padding:0 8px 0 0"><a href="'+url+'">'+pic+'</a></td><td valign="middle" nowrap="nowrap" style="padding:0 18px 0 0;white-space:nowrap"><a href="'+url+'" style="color:#252525;font-size:13px;text-decoration:none">'+label+'</a></td>')
+        else:
+            social.append('<td width="38" valign="middle" style="padding:0 12px 0 0"><a href="'+url+'" title="'+title+'">'+pic+'</a></td>')
+    def table(cells):
+        return '<table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr>'+''.join(cells)+'</tr></table>'
+    # Each direct contact has its own row if there are many; icon rows never stretch.
+    return '<table role="presentation" width="100%" cellspacing="0" cellpadding="0">'+''.join('<tr><td style="padding:0 0 12px">'+table(direct[i:i+4])+'</td></tr>' for i in range(0,len(direct),4))+''.join('<tr><td style="padding:4px 0 8px">'+table(social[i:i+6])+'</td></tr>' for i in range(0,len(social),6))+'</table>'
 
 def icon(kind):
     # Draw at 3x resolution to preserve sharp edges on high-DPI displays.
