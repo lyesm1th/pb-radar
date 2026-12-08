@@ -45,7 +45,7 @@ def preview_html(body,files,logo):
             uri="data:"+part.get_content_type()+";base64,"+base64.b64encode(part.get_payload(decode=True)).decode("ascii")
             html=html.replace('src="cid:'+cid.strip("<>")+'"','src="'+uri+'"')
     # The preview is inert: no navigation or remote content.
-    return html.replace("<body ","<body ").replace("</html>",'<style>a{pointer-events:none}</style></html>')
+    return html
 
 def open_editor(win,body,files,logo,on_apply):
     from tkinter import messagebox
