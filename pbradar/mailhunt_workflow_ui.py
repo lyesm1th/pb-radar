@@ -20,7 +20,7 @@ def prepare(con):
         init_templates(con)
         init_workflow(con)
 
-def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=None):
+def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=None,on_designer=None):
     ctk.CTkLabel(panel,text="База email" if view=="contacts" else "Черга відправлення",font=(ctk.FONT,20,"bold")).pack(anchor="w",pady=8)
     ctk.CTkLabel(panel,text="Виберіть адреси і додайте до черги." if view=="contacts" else "Виберіть до 30 погоджених адрес. Напишіть лист або завантажте шаблон.",wraplength=760).pack(anchor="w")
     mode=ctk.CTkOptionMenu(panel,values=["Усі контакти","Клієнти CRM","Історія листування CRM","Інші контакти","Є згода","Очікують згоди","Стоп-лист"] if view=="contacts" else ["У роботі","Є згода","Очікують згоди","Стоп-лист"])
@@ -66,6 +66,8 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
             if rich[0] is not None and rich_files[0]!=signature(get_files()):
                 raise ValueError("Вкладення змінилися. Відкрийте HTML-редактор і підтвердіть розміщення зображень.")
         def edit_html():
+            if on_designer:
+                on_designer(); return
             from .mailhunt_html_editor import open_editor
             from .mailhunt_attachments import read_logo,signature
             if busy[0]: return
@@ -343,5 +345,12 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
         commands.pack(fill="x",before=output,pady=5)
         for label,cmd in (("Перегляд і надсилання",show_preview),("Перевірити відписки",lambda:run(False))):
             ctk.CTkButton(commands,text=label,command=cmd).pack(side="left",padx=4)
+    def accept_design(title,value,files):
+        if busy[0]: raise ValueError("Зачекайте завершення поточної операції")
+        if (subject.get() or get_body() or get_files()) and not messagebox.askyesno("MailHunt","Замінити поточний лист у черзі?",parent=win): return False
+        subject.delete(0,"end");subject.insert(0,title)
+        set_files(files);set_body(value);loaded_template[0]=None;menu.set("Новий лист")
+        return True
+    if view=="queue": win.mailhunt_accept_design=accept_design
     refresh()
     return refresh
