@@ -54,17 +54,10 @@ ASSETS = Path(__file__).resolve().parent / "assets"
 
 
 def dark_theme_logo() -> Image.Image:
-    """Keep the genuine transparent red emblem; make its black lettering white."""
-    logo = Image.open(ASSETS / "polski-bramy-logo.png").convert("RGBA")
-    logo = logo.crop((45, 56, 559, 202))
-    # The transparent PNG already has no background. The white rectangle was a
-    # UI card; replace only the dark text's RGB, preserving its exact alpha.
-    text_start = 164
-    lettering = logo.crop((text_start, 0, logo.width, logo.height))
-    white = Image.new("RGBA", lettering.size, (242, 246, 250, 0))
-    white.putalpha(lettering.getchannel("A"))
-    logo.paste(white, (text_start, 0))
-    return logo
+    """Display the supplied dark-background brand original, without recoloring."""
+    with Image.open(ASSETS / "brand-dark-original.webp") as source:
+        logo=source.convert("RGBA")
+    return logo.crop(logo.getbbox())
 
 
 class App(ctk.CTk):
