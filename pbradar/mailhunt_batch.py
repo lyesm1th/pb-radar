@@ -15,6 +15,21 @@ from .mailhunt_attachments import attach,save_files
 
 UNSUBSCRIBE_LABEL="Відписатись від маркетингових повідомлень"
 
+def branded_html(content,url=None):
+    footer=('<a href="'+escape(url,quote=True)+'" style="color:#64748b;font-size:12px;text-decoration:underline">'+UNSUBSCRIBE_LABEL+'</a>') if url else ""
+    return (
+        '<!doctype html><html lang="uk"><body style="margin:0;padding:0;background:#eef0f2;font-family:Arial,sans-serif;color:#242830">'
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#eef0f2"><tr><td align="center" style="padding:20px 8px">'
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;background:#ffffff">'
+        '<tr><td style="padding:24px 28px;border-top:4px solid #b62938;border-bottom:1px solid #e5e7eb">'
+        '<!--mailhunt-brand-logo--><div style="font-size:12px;letter-spacing:1px;color:#525966;font-weight:bold">POLSKI BRAMY &nbsp; | &nbsp; WIŚNIOWSKI</div></td></tr>'
+        '<tr><td style="padding:18px 28px 28px">'+content+'<!--mailhunt-brand-images--></td></tr>'
+        '<tr><td style="background:#252a32;padding:24px 28px;color:#ffffff;font-size:13px;line-height:1.6">'
+        '<strong style="font-size:16px">POLSKI BRAMY</strong><br>Ворота · Огородження · Монтаж · Сервіс<br>'
+        '<a href="https://wisniowski.pl.ua/" style="color:#ffffff">wisniowski.pl.ua</a></td></tr>'
+        '<tr><td align="center" style="padding:18px;background:#eef0f2">'+footer+'</td></tr>'
+        '</table></td></tr></table></body></html>')
+
 def add_marketing_content(message,body,url):
     # Plain text or validated structured blocks; never arbitrary HTML.
     parsed=urlsplit(url)
@@ -41,6 +56,8 @@ def add_marketing_content(message,body,url):
         'style="display:inline-block;background-color:#f5f5f5;border:1px solid #c7c7c7;border-radius:5px;'
         'padding:7px 12px;font-family:Arial,sans-serif;font-size:12px;line-height:1.4;color:#404040;text-decoration:none">'
         +UNSUBSCRIBE_LABEL+'</a></div></body></html>')
+    if blocks is not None:
+        html=branded_html(content,url)
     message.add_alternative(html,subtype="html")
 
 def send_reviewed_batch(con,credentials,sender,review,client,session=None):
