@@ -29,10 +29,10 @@ def branded_html(content,url=None,blocks=None):
         '<td width="42%" valign="middle" style="padding-right:16px"><!--mailhunt-brand-logo--></td>'
         '<td valign="middle">'+header+'</td></tr></table></td></tr>'
         '<tr><td style="padding:0 32px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>'
-        '<td width="36" bgcolor="#b62938" height="2" style="font-size:1px;line-height:2px">&nbsp;</td>'
-        '<td bgcolor="#dedbd7" height="2" style="font-size:1px;line-height:2px">&nbsp;</td></tr></table></td></tr>'
+        ''
+        '<td bgcolor="#b62938" height="2" style="font-size:1px;line-height:2px">&nbsp;</td></tr></table></td></tr>'
         '<tr><td style="padding:36px 32px 44px" id="mailhunt-content">'+content+'<!--mailhunt-brand-images--></td></tr>'
-        '<tr><td style="padding:0 32px"><div style="border-top:1px solid #dedbd7"></div></td></tr>'
+        '<tr><td style="padding:0 32px"><div style="border-top:2px solid #b62938"></div></td></tr>'
         '<tr><td style="padding:20px 32px 32px">'+signature+'</td></tr>'
         '<tr><td align="center" bgcolor="#f2f1ef" style="padding:18px 12px;font-size:11px;color:#777777">'+footer+'</td></tr>'
         '</table></td></tr></table></body></html>')
