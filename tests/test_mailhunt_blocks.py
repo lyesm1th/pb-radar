@@ -91,7 +91,7 @@ class RichEmailTests(unittest.TestCase):
 
     def test_contact_footer(self):
         from pbradar.mailhunt_contacts_footer import defaults,normalize
-        from .mailhunt_blocks import default_brand_blocks
+        from pbradar.mailhunt_blocks import default_brand_blocks
         body=encode_blocks(default_brand_blocks()+[{"type":"text","text":"Content"}])
         msg=EmailMessage()
         add_marketing_content(msg,body,"https://example.com/unsubscribe")
