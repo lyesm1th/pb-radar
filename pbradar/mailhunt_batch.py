@@ -74,8 +74,15 @@ def send_reviewed_batch(con,credentials,sender,review,client,session=None):
             message["Subject"]=review["subject"]
             message["List-Unsubscribe"]="<"+url+">"
             message["List-Unsubscribe-Post"]="List-Unsubscribe=One-Click"
-            add_marketing_content(message,review["body"],url)
-            raw=base64.urlsafe_b64encode(attach(message,review.get("files",[]),review.get("logo"))).decode()
+            from .mailhunt_design import decode,plain,render
+            from .mailhunt_attachments import is_inline
+            design=decode(review["body"])
+            if design:
+                message.set_content(plain(review["body"])+"\n\n"+UNSUBSCRIBE_LABEL+":\n"+url)
+                message.add_alternative(render(review["body"],url,sum(is_inline(f[1]) for f in review["files"]),bool(review["logo"])),subtype="html")
+            else:
+                add_marketing_content(message,review["body"],url)
+            raw=base64.urlsafe_b64encode(attach(message,review.get("files",[]),review.get("logo"),positioned=bool(design))).decode()
             with con:
                 blocked=sync_one(con,client,email)
             if blocked:
