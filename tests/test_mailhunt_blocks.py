@@ -1,0 +1,30 @@
+import unittest
+from email.message import EmailMessage
+from email.parser import BytesParser
+from email import policy
+from pbradar.mailhunt_blocks import encode_blocks,decode_blocks,plain_body,check_images
+from pbradar.mailhunt_batch import add_marketing_content
+from pbradar.mailhunt_attachments import attach
+from pbradar.mailhunt_html_editor import preview_html
+
+class RichEmailTests(unittest.TestCase):
+    def test_rich_mime_and_preview(self):
+        body=encode_blocks([{"type":"heading","text":"Новинка <script>","align":"center"},
+            {"type":"image","index":0},{"type":"button","text":"Детальніше","url":"https://example.com"}])
+        files=[("a.jpg","inline:image/jpeg",b"image")]
+        msg=EmailMessage()
+        add_marketing_content(msg,body,"https://example.com/unsubscribe")
+        parsed=BytesParser(policy=policy.default).parsebytes(attach(msg,files))
+        html=parsed.get_body(preferencelist=("html",)).get_content()
+        self.assertIn("&lt;script&gt;",html)
+        self.assertEqual(html.count('src="cid:mailhunt-image-0"'),1)
+        self.assertLess(html.index("cid:mailhunt-image-0"),html.index("Детальніше"))
+        self.assertIn("https://example.com/unsubscribe",html)
+        self.assertNotIn("MAILHUNT-BLOCKS",parsed.get_body(preferencelist=("plain",)).get_content())
+        self.assertIn("data:image/jpeg;base64,",preview_html(body,files,None))
+    def test_validation(self):
+        with self.assertRaises(ValueError):
+            encode_blocks([{"type":"button","text":"x","url":"javascript:alert(1)"}])
+        with self.assertRaises(ValueError):
+            check_images(encode_blocks([{"type":"image","index":1}]),[])
+        self.assertEqual(plain_body("plain"),"plain")
