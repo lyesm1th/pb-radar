@@ -9,6 +9,8 @@ def composer_key(con,subject,body,files,template_id=None):
     if not subject or not body or "\r" in subject or "\n" in subject:
         raise ValueError("Вкажіть тему та текст листа")
     validate(files)
+    from .mailhunt_blocks import check_images
+    check_images(body,files)
     if template_id:
         row=con.execute("SELECT subject,body FROM mh_templates WHERE id=?",(template_id,)).fetchone()
         if row and tuple(row)==(subject,body) and signature(read_files(con,"template",template_id))==signature(files):
