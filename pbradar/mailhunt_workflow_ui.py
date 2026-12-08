@@ -48,6 +48,50 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
         body.pack(fill="x",pady=5)
         from .mailhunt_attachments_ui import build_files
         get_files,set_files=build_files(win,panel)
+        rich=[None]
+        editor_close=[None]
+        def get_body():
+            return rich[0] if rich[0] is not None else body.get("1.0","end-1c")
+        def set_body(value):
+            from .mailhunt_blocks import decode_blocks,plain_body
+            rich[0]=value if decode_blocks(value) is not None else None
+            body.configure(state="normal")
+            body.delete("1.0","end"); body.insert("1.0",plain_body(value))
+            if rich[0] is not None: body.configure(state="disabled")
+        def edit_html():
+            from .mailhunt_html_editor import open_editor
+            from .mailhunt_attachments import read_logo,signature
+            if busy[0]: return
+            if editor_close[0]: editor_close[0]()
+            original=get_body(); files=get_files(); fingerprint=signature(files)
+            with closing(connect_db()) as con: logo=read_logo(con)
+            def applied(value):
+                if busy[0] or get_body()!=original or signature(get_files())!=fingerprint:
+                    messagebox.showerror("MailHunt","Лист або вкладення змінилися. Відкрийте редактор заново.",parent=win); return
+                set_body(value)
+            try: editor_close[0]=open_editor(win,original,files,logo,applied)
+            except Exception as exc: messagebox.showerror("MailHunt",str(exc),parent=win)
+        def save_design():
+            from tkinter import simpledialog
+            from .mailhunt_templates import save_template
+            from .mailhunt_attachments import save_files
+            from .mailhunt_blocks import check_images
+            if busy[0]: return
+            name=simpledialog.askstring("MailHunt","Назва нового шаблону",parent=win)
+            if not name: return
+            try:
+                files=get_files(); check_images(get_body(),files)
+                with closing(connect_db()) as con:
+                    prepare(con)
+                    with con:
+                        key=save_template(con,None,name,subject.get(),get_body())
+                        save_files(con,"template",key,files)
+                loaded_template[0]=key; refresh(); menu.set(name.strip())
+            except Exception as exc: messagebox.showerror("MailHunt",str(exc),parent=win)
+        toolbar=ctk.CTkFrame(panel,fg_color="transparent")
+        toolbar.pack(fill="x",pady=5)
+        for label,cmd in (("HTML-редактор",edit_html),("Зберегти як шаблон",save_design),("Звичайний текст",lambda:set_body(__import__("pbradar.mailhunt_blocks",fromlist=["plain_body"]).plain_body(get_body())))):
+            ctk.CTkButton(toolbar,text=label,command=cmd).pack(side="left",padx=4)
     state=ctk.CTkLabel(panel,text="",wraplength=760)
     state.pack(anchor="w",pady=5)
     output=ctk.CTkTextbox(panel,height=160)
@@ -141,13 +185,13 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
             prepare(con)
             row=next((r for r in templates(con) if r["id"]==template_ids.get(label)),None)
             files=read_files(con,"template",row["id"]) if row else []
-        if (subject.get() or body.get("1.0","end-1c") or get_files()) and not messagebox.askyesno("MailHunt","Замінити поточний текст і вкладення?",parent=win):
+        if (subject.get() or get_body() or get_files()) and not messagebox.askyesno("MailHunt","Замінити поточний текст і вкладення?",parent=win):
             menu.set(next((n for n,k in template_ids.items() if k==loaded_template[0]),"Новий лист"))
             return
-        subject.delete(0,"end"); body.delete("1.0","end")
+        subject.delete(0,"end"); set_body("")
         loaded_template[0]=row["id"] if row else None
         if row:
-            subject.insert(0,row["subject"]); body.insert("1.0",row["body"])
+            subject.insert(0,row["subject"]); set_body(row["body"])
         set_files(files)
     if view=="queue":
         menu.configure(command=load_composer)
@@ -156,11 +200,12 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
             prepare(con)
             from .mailhunt_composer import composer_key
             with con:
-                key=composer_key(con,subject.get(),body.get("1.0","end-1c"),get_files(),loaded_template[0])
+                key=composer_key(con,subject.get(),get_body(),get_files(),loaded_template[0])
             return review_batch(con,selected(),key,repeats)
     def describe(r):
         from .mailhunt_attachments import describe_files
-        return describe_files(r["files"],r["logo"])+"\n\n"+ "Тема: "+r["subject"]+"\n\n"+r["body"]+"\n\n[Персональне HTTPS-посилання відписки додається автоматично]\n\nГотові:\n"+"\n".join(r["ready"])+"\n\nВиключені:\n"+"\n".join(a+" — "+b for a,b in r["excluded"])
+        from .mailhunt_blocks import plain_body
+        return describe_files(r["files"],r["logo"])+"\n\n"+ "Тема: "+r["subject"]+"\n\n"+plain_body(r["body"])+"\n\n[Персональне HTTPS-посилання відписки додається автоматично]\n\nГотові:\n"+"\n".join(r["ready"])+"\n\nВиключені:\n"+"\n".join(a+" — "+b for a,b in r["excluded"])
     def run(send=False,review=None):
         if busy[0]: return
         try:
