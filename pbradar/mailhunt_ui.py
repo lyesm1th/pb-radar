@@ -44,9 +44,9 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
     win.mailhunt_tabs=tabs
     tabs.pack(fill="both",expand=True,padx=20,pady=(0,16))
     panes={}
-    for name in ("Контакти","Черга","Історія","Шаблони"):
+    for name in ("Контакти","Черга","Історія","Шаблони","Редактор"):
         tabs.add(name)
-        pane=ctk.CTkScrollableFrame(tabs.tab(name))
+        pane=ctk.CTkFrame(tabs.tab(name)) if name=="Редактор" else ctk.CTkScrollableFrame(tabs.tab(name))
         pane.pack(fill="both",expand=True,padx=8,pady=8)
         panes[name]=pane
     def aux_panel(title):
@@ -300,8 +300,12 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
             messagebox.showerror("MailHunt","Не вдалося імпортувати підтвердження. Потрібен CSV з email, consent, evidence.",parent=win)
     ctk.CTkButton(panes["Контакти"],text="Імпорт підтверджених згод CSV",command=import_consent_file).pack(anchor="w",pady=5)
     ctk.CTkButton(panes["Черга"],text="Тест Gmail на підключену скриньку",command=lambda:(show_aux(settings_panel),self_test())).pack(anchor="w",pady=5)
-    refresh_queue=build_workflow(win,panes["Черга"],view="queue")
-    build_templates(win,panes["Шаблони"],use_saved_template)
+    refresh_queue=build_workflow(win,panes["Черга"],view="queue",on_designer=lambda:show_main("Редактор"))
+    refresh_templates=build_templates(win,panes["Шаблони"],use_saved_template)
+    from .mailhunt_native_designer import build_designer
+    def queue_design(title,body,files):
+        if win.mailhunt_accept_design(title,body,files): show_main("Черга")
+    refresh_designer=build_designer(win,panes["Редактор"],queue_design)
     from .mailhunt_history_ui import build_history
     refresh_history=build_history(win,panes["Історія"])
     refresh_feedback=build_feedback(win,panes["Історія"])
@@ -320,7 +324,7 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
     def refresh_all_history():
         refresh_history()
         refresh_feedback()
-    callbacks.update({"Контакти":refresh_contacts,"Черга":refresh_queue,"Історія":refresh_all_history})
+    callbacks.update({"Контакти":refresh_contacts,"Черга":refresh_queue,"Історія":refresh_all_history,"Редактор":refresh_designer})
     tabs.configure(command=lambda:callbacks.get(tabs.get(),lambda:None)())
     refresh()
     if not (company_name or source_url or phone_number):
