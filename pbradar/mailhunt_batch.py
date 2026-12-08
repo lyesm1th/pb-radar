@@ -16,18 +16,28 @@ from .mailhunt_attachments import attach,save_files
 UNSUBSCRIBE_LABEL="Відписатись від маркетингових повідомлень"
 
 def branded_html(content,url=None):
-    footer=('<a href="'+escape(url,quote=True)+'" style="color:#64748b;font-size:12px;text-decoration:underline">'+UNSUBSCRIBE_LABEL+'</a>') if url else ""
+    """Fixed brand frame. Only the middle content is editable."""
+    footer=('<a href="'+escape(url,quote=True)+'" style="color:#667085;font-size:11px;text-decoration:underline">'+UNSUBSCRIBE_LABEL+'</a>') if url else ""
     return (
-        '<!doctype html><html lang="uk"><body style="margin:0;padding:0;background:#eef0f2;font-family:Arial,sans-serif;color:#242830">'
-        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#eef0f2"><tr><td align="center" style="padding:20px 8px">'
-        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:640px;background:#ffffff">'
-        '<tr><td style="padding:24px 28px;border-top:4px solid #b62938;border-bottom:1px solid #e5e7eb">'
-        '<!--mailhunt-brand-logo--><div style="font-size:12px;letter-spacing:1px;color:#525966;font-weight:bold">POLSKI BRAMY &nbsp; | &nbsp; WIŚNIOWSKI</div></td></tr>'
-        '<tr><td style="padding:18px 28px 28px">'+content+'<!--mailhunt-brand-images--></td></tr>'
-        '<tr><td style="background:#252a32;padding:24px 28px;color:#ffffff;font-size:13px;line-height:1.6">'
-        '<strong style="font-size:16px">POLSKI BRAMY</strong><br>Ворота · Огородження · Монтаж · Сервіс<br>'
-        '<a href="https://wisniowski.pl.ua/" style="color:#ffffff">wisniowski.pl.ua</a></td></tr>'
-        '<tr><td align="center" style="padding:18px;background:#eef0f2">'+footer+'</td></tr>'
+        '<!doctype html><html lang="uk"><head><meta name="viewport" content="width=device-width,initial-scale=1"></head>'
+        '<body style="margin:0;padding:0;background:#eef0f2;font-family:Arial,sans-serif;color:#242830">'
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#eef0f2"><tr><td align="center" style="padding:16px 6px">'
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#ffffff" style="max-width:640px;width:100%">'
+        '<tr><td bgcolor="#b62938" height="5" style="font-size:1px;line-height:5px">&nbsp;</td></tr>'
+        '<tr><td bgcolor="#ffffff" style="padding:22px 24px 18px">'
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>'
+        '<td width="44%" valign="middle" style="padding-right:12px"><!--mailhunt-brand-logo--></td>'
+        '<td valign="middle" style="border-left:1px solid #d8dde3;padding-left:14px;font-size:11px;line-height:1.5;color:#475467">'
+        'ОФІЦІЙНИЙ ПРЕДСТАВНИК<br><strong style="font-size:14px;color:#161d27">WIŚNIOWSKI В УКРАЇНІ</strong><br>'
+        '<strong style="color:#b62938;font-size:13px">14+ років досвіду</strong></td></tr></table></td></tr>'
+        '<tr><td bgcolor="#ffffff" style="border-top:1px solid #e5e7eb;padding:24px 24px 32px" id="mailhunt-content">'+content+'<!--mailhunt-brand-images--></td></tr>'
+        '<tr><td bgcolor="#141c28" style="padding:26px 24px;color:#ffffff">'
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td valign="top" style="color:#ffffff;font-size:19px;font-weight:bold;line-height:1.2">POLSKI BRAMY</td></tr>'
+        '<tr><td style="padding-top:12px;color:#cbd5e1;font-size:13px;line-height:1.7">Ворота · Огородження · Автоматика<br>Підбір · Монтаж · Сервіс</td></tr>'
+        '<tr><td style="padding-top:18px"><a href="https://wisniowski.pl.ua/" style="font-size:14px;color:#ffffff;text-decoration:underline;font-weight:bold">wisniowski.pl.ua</a></td></tr>'
+        '<tr><td style="padding-top:20px"><div style="height:3px;width:48px;background:#b62938;font-size:1px;line-height:3px">&nbsp;</div></td></tr>'
+        '</table></td></tr>'
+        '<tr><td align="center" bgcolor="#eef0f2" style="padding:16px 12px;font-size:11px;line-height:1.5;color:#667085">'+footer+'</td></tr>'
         '</table></td></tr></table></body></html>')
 
 def add_marketing_content(message,body,url):
