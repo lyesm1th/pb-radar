@@ -73,7 +73,8 @@ def logo_from_path(path):
     if Path(path).stat().st_size>LIMIT: raise ValueError("Логотип завеликий")
     with Image.open(path) as source:
         image=ImageOps.exif_transpose(source).convert("RGBA")
-        image.thumbnail((180,85),Image.Resampling.LANCZOS)
+        if image.getbbox(): image=image.crop(image.getbbox())
+        image.thumbnail((540,255),Image.Resampling.LANCZOS)
         out=io.BytesIO()
         image.save(out,format="PNG")
     return ("logo.png","image/png",out.getvalue())
@@ -82,7 +83,7 @@ def read_logo(con):
     files=read_files(con,"settings","logo")
     if files: return files[0]
     if con.execute("SELECT 1 FROM mh_file_links WHERE kind='settings' AND owner='logo_disabled'").fetchone(): return None
-    default=Path(__file__).resolve().parent/"assets"/"polski-bramy-logo.png"
+    default=Path(__file__).resolve().parent/"assets"/"brand-email-original.webp"
     return logo_from_path(default) if default.is_file() else None
 
 def describe_files(files,logo=None):
