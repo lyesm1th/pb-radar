@@ -43,6 +43,9 @@ def validate_blocks(blocks):
             row["underline"]=bool(b.get("underline",False))
             row["font"]=b.get("font","Arial")
             row["size"]=b.get("size",32 if k=="hero" else 28 if k=="heading" else 15)
+            row["line_height"]=b.get("line_height",1.5)
+            row["spacing"]=b.get("spacing",0)
+            if type(row["line_height"]) not in (float,int) or not 1<=row["line_height"]<=2.5 or type(row["spacing"]) is not int or not 0<=row["spacing"]<=5: raise ValueError("Некоректний інтервал")
             row["background"]=color(b.get("background","#252a32" if k=="hero" else "#eef0f2" if k=="features" else "#ffffff"))
             if row["font"] not in FONTS or type(row["size"]) is not int or not 10<=row["size"]<=64: raise ValueError("Некоректний шрифт або розмір")
         if k=="contacts":
@@ -56,6 +59,9 @@ def validate_blocks(blocks):
             n=b.get("index")
             if type(n) is not int or not 0<=n<100: raise ValueError("Некоректне зображення")
             row["index"]=n
+            row["width"]=b.get("width",100)
+            row["align"]=b.get("align","center")
+            if type(row["width"]) is not int or not 20<=row["width"]<=100 or row["align"] not in ("left","center","right"): raise ValueError("Некоректний розмір зображення")
         out.append(row)
     if not any((b.get("text","").strip() or b["type"]=="image") and b.get("section","body")=="body" for b in out):
         raise ValueError("Лист порожній")
@@ -81,7 +87,8 @@ def render_blocks(blocks,section="body"):
         elif k=="space":
             parts.append(f'<div style="height:{b["height"]}px;line-height:{b["height"]}px">&nbsp;</div>')
         elif k=="image":
-            parts.append(f'<div style="margin:12px 0"><img src="cid:mailhunt-image-{b["index"]}" alt="Зображення" style="display:block;width:100%;max-width:720px;height:auto"></div>')
+            w=round(592*b["width"]/100)
+            parts.append(f'<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="{b["align"]}" style="padding:12px 0"><img src="cid:mailhunt-image-{b["index"]}" alt="Зображення" width="{w}" style="display:block;width:{b["width"]}%;max-width:{w}px;height:auto;border:0"></td></tr></table>')
         else:
             t=escape(b["text"]).replace("\n","<br>")
             align=b["align"]; c=b["color"]
@@ -94,7 +101,7 @@ def render_blocks(blocks,section="body"):
             else:
                 pad="28px 24px" if k=="hero" else "16px" if k=="features" else "0"
                 border="border-left:4px solid #b62938;" if k=="hero" else ""
-                parts.append(f'<div style="{style}line-height:1.5;color:{c};background-color:{b["background"]};text-align:{align};padding:{pad};{border}margin:12px 0">{t}</div>')
+                parts.append(f'<div style="{style}line-height:{b["line_height"]};letter-spacing:{b["spacing"]}px;color:{c};background-color:{b["background"]};text-align:{align};padding:{pad};{border}margin:12px 0">{t}</div>')
     return "".join(parts)
 def default_brand_blocks():
     from .mailhunt_contacts_footer import defaults
