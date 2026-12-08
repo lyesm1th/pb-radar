@@ -13,6 +13,8 @@ from .mailhunt_templates import init_templates,templates,save_template,feedback_
 def build_templates(win,panel,on_apply):
     selected=[None]
     records={}
+    rich=[None]
+    rich_files=[None]
     menu=ctk.CTkOptionMenu(panel,values=["—"])
     menu.pack(fill="x",pady=8)
     inputs=[]
@@ -30,10 +32,17 @@ def build_templates(win,panel,on_apply):
         for e,field in ((name,"name"),(subject,"subject")):
             e.delete(0,"end")
             if row: e.insert(0,row[field])
+        from .mailhunt_blocks import decode_blocks,plain_body
+        from .mailhunt_attachments import signature
+        value=row["body"] if row else ""
+        rich[0]=value if decode_blocks(value) is not None else None
+        body.configure(state="normal")
         body.delete("1.0","end")
-        if row: body.insert("1.0",row["body"])
+        body.insert("1.0",plain_body(value))
+        if rich[0] is not None: body.configure(state="disabled")
         with closing(connect_db()) as con:
             set_files(read_files(con,"template",row["id"]) if row else [])
+        rich_files[0]=signature(get_files())
     def refresh(key=None):
         with closing(connect_db()) as con:
             with con:
@@ -51,10 +60,13 @@ def build_templates(win,panel,on_apply):
     menu.configure(command=choose)
     def save():
         try:
+            from .mailhunt_attachments import signature
+            if rich[0] is not None and rich_files[0]!=signature(get_files()):
+                messagebox.showerror("MailHunt","Змінюйте зображення HTML-шаблону через редактор у черзі.",parent=win); return
             with closing(connect_db()) as con:
                 with con:
                     init_templates(con)
-                    key=save_template(con,selected[0],name.get(),subject.get(),body.get("1.0","end-1c"))
+                    key=save_template(con,selected[0],name.get(),subject.get(),rich[0] if rich[0] is not None else body.get("1.0","end-1c"))
                     save_files(con,"template",key,get_files())
             refresh(key)
         except Exception:
@@ -67,7 +79,7 @@ def build_templates(win,panel,on_apply):
         on_apply(row)
     for label,cmd in (("Новий шаблон",lambda:fill()),("Зберегти шаблон",save),("Вставити збережений шаблон у контакт",apply)):
         ctk.CTkButton(panel,text=label,command=cmd).pack(anchor="w",pady=5)
-    ctk.CTkLabel(panel,text="Редагування не змінює ID шаблону. Відправлені шаблони не повторюються.",wraplength=680).pack(anchor="w")
+    ctk.CTkLabel(panel,text="HTML-шаблони редагуйте через HTML-редактор у черзі. Редагування не змінює ID шаблону.",wraplength=680).pack(anchor="w")
     refresh()
 
 
