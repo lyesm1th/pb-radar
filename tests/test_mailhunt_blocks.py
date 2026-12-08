@@ -51,9 +51,24 @@ class RichEmailTests(unittest.TestCase):
         from pbradar.mailhunt_blocks import render_blocks
         from pbradar.mailhunt_native_designer import starter
         doc=starter()
+        self.assertEqual(doc[0]["text"],"")
+        doc=[{"type":"hero","text":"Hero","color":"#ffffff"},{"type":"text","text":"Test"}]
         doc[1].update(font="Georgia",size=34,italic=True,underline=True,bold=True)
         rendered=render_blocks(decode_blocks(encode_blocks(doc)))
         for token in ("font-family:Georgia, serif","font-size:34px","font-style:italic","text-decoration:underline","font-weight:bold","border-left:4px solid #b62938"):
             self.assertIn(token,rendered)
         with self.assertRaises(ValueError):
             encode_blocks([{"type":"text","text":"x","font":"bad; css"}])
+
+    def test_fixed_brand_frame(self):
+        from pbradar.mailhunt_batch import branded_html
+        msg=EmailMessage()
+        msg.set_content("Test")
+        msg.add_alternative(branded_html("<p>CONTENT_ONLY</p>","https://example.com/unsubscribe"),subtype="html")
+        parsed=BytesParser(policy=policy.default).parsebytes(attach(msg,[]))
+        html=parsed.get_body(preferencelist=("html",)).get_content()
+        self.assertLess(html.index("WIŚNIOWSKI В УКРАЇНІ"),html.index("CONTENT_ONLY"))
+        self.assertLess(html.index("CONTENT_ONLY"),html.index("Підбір · Монтаж · Сервіс"))
+        self.assertIn("POLSKI<br>BRAMY",html)
+        self.assertIn("https://example.com/unsubscribe",html)
+        self.assertNotIn("mailhunt-brand-logo",html)
