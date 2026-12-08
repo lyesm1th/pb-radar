@@ -15,14 +15,8 @@ from .mailhunt_html_editor import preview_html
 LABELS={"hero":"Банер / заголовок","heading":"Заголовок","text":"Текст","button":"Кнопка","image":"Зображення","features":"Переваги","divider":"Розділювач","space":"Відступ"}
 
 def starter():
-    return [
-        {"type":"hero","text":"Сучасні рішення для вашого простору","color":"#ffffff","background":"#252a32","size":32,"bold":True},
-        {"type":"heading","text":"Вітаємо!","size":26,"color":"#252a32"},
-        {"type":"text","text":"Розкажіть про вашу новинку, продукт або пропозицію. Замініть цей текст власним повідомленням.","size":16},
-        {"type":"features","text":"Ворота   ·   Огородження   ·   Автоматика","align":"center","bold":True,"size":15},
-        {"type":"button","text":"Отримати консультацію","color":"#b62938","url":"https://wisniowski.pl.ua/","align":"center","bold":True},
-        {"type":"divider"},
-        {"type":"text","text":"З повагою,\nКоманда POLSKI BRAMY","size":14,"color":"#525966"}]
+    # No campaign-specific claims or filler in the fixed brand frame.
+    return [{"type":"text","text":"","size":16,"color":"#252a32"}]
 
 def build_designer(win,panel,on_queue):
     from tkinterweb import HtmlFrame
