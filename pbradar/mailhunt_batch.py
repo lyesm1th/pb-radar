@@ -16,11 +16,13 @@ from .mailhunt_attachments import attach,save_files
 UNSUBSCRIBE_LABEL="Відписатись від маркетингових повідомлень"
 
 def add_marketing_content(message,body,url):
-    # HTML is generated from plain text, never interpreted as user-supplied markup.
+    # Plain text or validated structured blocks; never arbitrary HTML.
     parsed=urlsplit(url)
     if parsed.scheme!="https" or not parsed.hostname or parsed.username or parsed.password or any(c in url for c in "\r\n"):
         raise ValueError("Некоректне HTTPS-посилання відписки")
-    message.set_content(body+"\n\n"+UNSUBSCRIBE_LABEL+":\n"+url)
+    from .mailhunt_blocks import decode_blocks,plain_body,render_blocks
+    blocks=decode_blocks(body)
+    message.set_content(plain_body(body)+"\n\n"+UNSUBSCRIBE_LABEL+":\n"+url)
     parts=[]
     position=0
     for match in re.finditer(r'https?://[^\s<>"]+',body):
@@ -31,6 +33,7 @@ def add_marketing_content(message,body,url):
         position=match.end()
     parts.append(escape(body[position:]))
     content="".join(parts).replace("\r\n","\n").replace("\r","\n").replace("\n","<br>\n")
+    if blocks is not None: content=render_blocks(blocks)
     html=(
         '<!doctype html><html lang="uk"><body style="margin:0;padding:0;font-family:Arial,sans-serif;font-size:14px;line-height:1.5;color:#222">'
         '<div style="max-width:720px">'+content+'</div>'
