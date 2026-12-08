@@ -83,6 +83,12 @@ def build_designer(win,panel,on_queue):
         b.pack(side="left",padx=2); toggles[key]=b
     align=ctk.CTkOptionMenu(toolbar,values=["left","center","right"],width=80,command=lambda _:change())
     align.pack(side="left",padx=3)
+    ctk.CTkLabel(right,text="Ширина фото (%)").pack(anchor="w")
+    image_width=ctk.CTkOptionMenu(right,values=["20","40","60","80","100"],command=lambda _:change());image_width.pack(fill="x",pady=3)
+    ctk.CTkLabel(right,text="Міжрядковий інтервал").pack(anchor="w")
+    line_height=ctk.CTkOptionMenu(right,values=["1.0","1.2","1.5","1.8","2.0","2.5"],command=lambda _:change());line_height.pack(fill="x",pady=3)
+    ctk.CTkLabel(right,text="Інтервал між літерами").pack(anchor="w")
+    spacing=ctk.CTkOptionMenu(right,values=["0","1","2","3","4","5"],command=lambda _:change());spacing.pack(fill="x",pady=3)
     colors={}
     for key,label in (("color","Колір тексту / кнопки"),("background","Колір фону")):
         ctk.CTkLabel(right,text=label).pack(anchor="w",pady=(6,0))
@@ -114,7 +120,8 @@ def build_designer(win,panel,on_queue):
         editor.delete("1.0","end");editor.insert("1.0",b.get("text",""))
         url.delete(0,"end");url.insert(0,b.get("url",""))
         font.set(b.get("font","Arial"));size.set(str(b.get("size",28 if b["type"]=="heading" else 15)))
-        align.set(b.get("align","left"))
+        align.set(b.get("align","center" if b["type"]=="image" else "left"))
+        image_width.set(str(b.get("width",100)));line_height.set(str(b.get("line_height",1.5)));spacing.set(str(b.get("spacing",0)))
         for k,w in toggles.items():w.configure(fg_color="#b62938" if b.get(k,k in ("bold",) and b["type"] in ("hero","heading","button")) else "#24528a")
         for k,w in colors.items():w.configure(text=b.get(k,"#222222" if k=="color" else "#ffffff"))
         loading[0]=False
@@ -130,6 +137,7 @@ def build_designer(win,panel,on_queue):
         try:
             preview_blocks=list(blocks)
             if not any((b.get("text","").strip() or b["type"]=="image") and b.get("section","body")=="body" for b in blocks):
+                preview_blocks.append({"type":"space","height":48})
                 preview_blocks.append({"type":"text","text":"Тут буде ваш текст","color":"#999999","align":"center","size":16})
             value=encode_blocks(preview_blocks);check_images(value,files)
             html.load_html(preview_html(value,files,logo[0]))
@@ -142,7 +150,9 @@ def build_designer(win,panel,on_queue):
         if loading[0] or not blocks:return
         b=current()
         b["section"]=sections[section.get()]
+        if b["type"]=="image":b.update(width=int(image_width.get()),align=align.get())
         if b["type"] in ("hero","heading","text","button","features"):
+            b.update(line_height=float(line_height.get()),spacing=int(spacing.get()))
             b.update(text=editor.get("1.0","end-1c"),font=font.get(),size=int(size.get()),align=align.get())
             if b["type"]=="button":b["url"]=url.get()
         dirty[0]=True;schedule()
