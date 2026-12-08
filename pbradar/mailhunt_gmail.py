@@ -198,7 +198,7 @@ def send_requested_draft(con,credentials,expected,draft_id,reviewed,session=None
             message.set_content(plain_body(body))
             if blocks is not None:
                 from .mailhunt_batch import branded_html
-                message.add_alternative(branded_html(render_blocks(blocks)),subtype="html")
+                message.add_alternative(branded_html(render_blocks(blocks),blocks=blocks),subtype="html")
             from .mailhunt_attachments import read_files,attach,signature
             logos=read_files(con,"draft_logo",draft_id)
             files=read_files(con,"draft",draft_id)
