@@ -68,7 +68,7 @@ class RichEmailTests(unittest.TestCase):
         parsed=BytesParser(policy=policy.default).parsebytes(attach(msg,[]))
         html=parsed.get_body(preferencelist=("html",)).get_content()
         self.assertLess(html.index("WIŚNIOWSKI В УКРАЇНІ"),html.index("CONTENT_ONLY"))
-        self.assertLess(html.index("CONTENT_ONLY"),html.index("0 800 603 275"))
+        self.assertLess(html.index("CONTENT_ONLY"),html.index("0&nbsp;800&nbsp;603&nbsp;275"))
         self.assertIn("POLSKI<br>BRAMY",html)
         self.assertIn("https://example.com/unsubscribe",html)
         self.assertNotIn("mailhunt-brand-logo",html)
@@ -104,3 +104,19 @@ class RichEmailTests(unittest.TestCase):
         self.assertIn("border-top:2px solid #b62938",html)
         with self.assertRaises(ValueError):
             normalize([{"kind":"instagram","label":"x","url":"javascript:alert(1)"}])
+
+    def test_stable_layout_and_disabled_social(self):
+        from pbradar.mailhunt_contacts_footer import render
+        from pbradar.mailhunt_blocks import render_blocks
+        html=render([{"kind":"phone","label":"0 800 603 275","url":"tel:+380800603275"},
+                     {"kind":"instagram","label":"Instagram","url":"https://instagram.com/example","enabled":False}])
+        self.assertIn("0&nbsp;800&nbsp;603&nbsp;275",html)
+        self.assertIn('nowrap="nowrap"',html)
+        self.assertNotIn("instagram.com",html)
+        html=render_blocks([{"type":"image","index":0,"width":60,"align":"center"}])
+        self.assertIn('width="355"',html)
+        self.assertIn("height:auto",html)
+        body=encode_blocks([{"type":"text","text":"Content"}])
+        html=preview_html(body,[],None)
+        self.assertNotIn("#f2f1ef",html)
+        self.assertEqual(html.count("border-top:2px solid #b62938"),2)
