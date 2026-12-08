@@ -27,12 +27,13 @@ class MailHuntUISmoke(unittest.TestCase):
                      patch("pbradar.mailhunt_crm_clients_ui.connect_db",lambda:connect_db(path)), \
                      patch("pbradar.mailhunt_workflow_ui.connect_db",lambda:connect_db(path)), \
                      patch("pbradar.mailhunt_replies_ui.connect_db",lambda:connect_db(path)), \
-                     patch("pbradar.mailhunt_history_ui.connect_db",lambda:connect_db(path)):
+                     patch("pbradar.mailhunt_history_ui.connect_db",lambda:connect_db(path)), \
+                     patch("pbradar.mailhunt_native_designer.connect_db",lambda:connect_db(path)):
                     open_mailhunt(root,company="Test company",source="https://example.com")
                     win=root._mailhunt_window
                     root.update_idletasks()
                     self.assertEqual(win.mailhunt_tabs.get(),"Контакти")
-                    for tab in ("Контакти","Черга","Історія","Шаблони"):
+                    for tab in ("Контакти","Черга","Історія","Шаблони","Редактор"):
                         win.mailhunt_tabs.set(tab)
                         root.update_idletasks()
                         self.assertEqual(win.mailhunt_tabs.get(),tab)
