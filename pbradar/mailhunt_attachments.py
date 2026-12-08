@@ -103,7 +103,7 @@ def attach(message,files,logo=None):
             html=message.get_body(preferencelist=("html",))
         content=html.get_content()
         from html import escape
-        tag="".join(f'<div style="margin:12px 0"><img src="cid:mailhunt-image-{i}" alt="{escape(n,quote=True)}" style="display:block;width:100%;max-width:720px;height:auto"></div>' for i,(n,m,d) in enumerate(inline) if f'src="cid:mailhunt-image-{i}"' not in content)
+        tag="".join(f'<div style="margin:12px 0"><img src="cid:mailhunt-image-{i}" alt="{escape(n,quote=True)}" style="display:block;width:100%;max-width:592px;height:auto"></div>' for i,(n,m,d) in enumerate(inline) if f'src="cid:mailhunt-image-{i}"' not in content)
         if "<!--mailhunt-brand-images-->" in content:
             content=content.replace("<!--mailhunt-brand-images-->",tag,1)
             tag=""
