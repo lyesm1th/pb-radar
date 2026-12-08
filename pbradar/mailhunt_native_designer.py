@@ -1,0 +1,252 @@
+"""Native MailHunt designer: palette, editable blocks and in-app rendered preview."""
+import io
+import tkinter as tk
+from tkinter import filedialog, messagebox, colorchooser, simpledialog
+from contextlib import closing
+from PIL import Image
+import customtkinter as ui
+from . import mailhunt_theme as ctk
+from .core import connect_db
+from .mailhunt_blocks import FONTS, encode_blocks, decode_blocks, check_images
+from .mailhunt_attachments import read_logo, read_files, save_files, from_path, inline_image, validate
+from .mailhunt_templates import init_templates, templates, save_template
+from .mailhunt_html_editor import preview_html
+
+LABELS={"hero":"Банер / заголовок","heading":"Заголовок","text":"Текст","button":"Кнопка","image":"Зображення","features":"Переваги","divider":"Розділювач","space":"Відступ"}
+
+def starter():
+    return [
+        {"type":"hero","text":"Сучасні рішення для вашого простору","color":"#ffffff","background":"#252a32","size":32,"bold":True},
+        {"type":"heading","text":"Вітаємо!","size":26,"color":"#252a32"},
+        {"type":"text","text":"Розкажіть про вашу новинку, продукт або пропозицію. Замініть цей текст власним повідомленням.","size":16},
+        {"type":"features","text":"Ворота   ·   Огородження   ·   Автоматика","align":"center","bold":True,"size":15},
+        {"type":"button","text":"Отримати консультацію","color":"#b62938","url":"https://wisniowski.pl.ua/","align":"center","bold":True},
+        {"type":"divider"},
+        {"type":"text","text":"З повагою,\nКоманда POLSKI BRAMY","size":14,"color":"#525966"}]
+
+def build_designer(win,panel,on_queue):
+    from tkinterweb import HtmlFrame
+    blocks=starter()
+    files=[]
+    selected=[0]
+    loading=[False]
+    pending=[None]
+    mobile=[False]
+    dirty=[False]
+    template_rows={}
+    logo=[None]
+    panel.grid_columnconfigure(1,weight=1)
+    panel.grid_rowconfigure(0,weight=1)
+    left=ctk.CTkScrollableFrame(panel,width=210)
+    left.grid(row=0,column=0,sticky="nsew",padx=(0,5))
+    center=ctk.CTkFrame(panel,fg_color="#172437")
+    center.grid(row=0,column=1,sticky="nsew",padx=4)
+    center.grid_columnconfigure(0,weight=1)
+    center.grid_rowconfigure(1,weight=1)
+    right=ctk.CTkScrollableFrame(panel,width=220)
+    right.grid(row=0,column=2,sticky="nsew",padx=(5,0))
+    bottom=ctk.CTkFrame(panel)
+    bottom.grid(row=1,column=0,columnspan=3,sticky="ew",pady=(8,0))
+    ctk.CTkLabel(left,text="Шаблон листа",font=(ctk.FONT,15,"bold")).pack(anchor="w",pady=5)
+    menu=ctk.CTkOptionMenu(left,values=["Фірмовий шаблон"],width=195)
+    menu.pack(fill="x",pady=5)
+    ctk.CTkLabel(left,text="Блоки",font=(ctk.FONT,15,"bold")).pack(anchor="w",pady=(12,5))
+    palette=ctk.CTkFrame(left,fg_color="transparent")
+    palette.pack(fill="x")
+    ctk.CTkLabel(left,text="Структура листа",font=(ctk.FONT,15,"bold")).pack(anchor="w",pady=(12,5))
+    structure=tk.Listbox(left,height=8,bg="#0d1727",fg="#e5e7eb",selectbackground="#b62938",highlightthickness=0,borderwidth=0,exportselection=False)
+    structure.pack(fill="x",pady=5)
+    moves=ctk.CTkFrame(left,fg_color="transparent")
+    moves.pack(fill="x")
+    toolbar=ctk.CTkFrame(center,fg_color="transparent")
+    toolbar.grid(row=0,column=0,sticky="ew",padx=6,pady=6)
+    viewport=ctk.CTkFrame(center,fg_color="#273548")
+    viewport.grid(row=1,column=0,sticky="nsew",padx=6,pady=(0,6))
+    paper=tk.Frame(viewport,bg="#ffffff")
+    paper.pack(fill="both",expand=True,padx=8,pady=8)
+    html=HtmlFrame(paper,messages_enabled=False, javascript_enabled=False)
+    html.pack(fill="both",expand=True)
+    html.on_link_click=lambda url:None
+    status=ctk.CTkLabel(center,text="",text_color=ctk.MUTED)
+    status.grid(row=2,column=0,sticky="ew",padx=8)
+    ctk.CTkLabel(right,text="Стилі елемента",font=(ctk.FONT,15,"bold")).pack(anchor="w",pady=5)
+    kind=ctk.CTkLabel(right,text="")
+    kind.pack(anchor="w")
+    editor=ctk.CTkTextbox(right,height=140,wrap="word")
+    editor.pack(fill="x",pady=5)
+    url=ctk.CTkEntry(right,placeholder_text="https://…")
+    url.pack(fill="x",pady=5)
+    font=ctk.CTkOptionMenu(toolbar,values=list(FONTS),width=120,command=lambda _:change())
+    font.pack(side="left",padx=3)
+    size=ctk.CTkOptionMenu(toolbar,values=[str(x) for x in range(10,65)],width=55,command=lambda _:change())
+    size.pack(side="left",padx=3)
+    toggles={}
+    for key,label in (("bold","B"),("italic","I"),("underline","U")):
+        b=ctk.CTkButton(toolbar,text=label,width=30,command=lambda k=key:toggle(k))
+        b.pack(side="left",padx=2); toggles[key]=b
+    align=ctk.CTkOptionMenu(toolbar,values=["left","center","right"],width=80,command=lambda _:change())
+    align.pack(side="left",padx=3)
+    colors={}
+    for key,label in (("color","Колір тексту / кнопки"),("background","Колір фону")):
+        ctk.CTkLabel(right,text=label).pack(anchor="w",pady=(6,0))
+        e=ctk.CTkButton(right,text="#ffffff",command=lambda k=key:choose_color(k))
+        e.pack(fill="x",pady=3);colors[key]=e
+    ctk.CTkButton(right,text="Змінити фото",command=lambda:replace_photo()).pack(fill="x",pady=5)
+    ctk.CTkButton(right,text="Додати вкладення",command=lambda:add_attachment()).pack(fill="x",pady=5)
+    file_status=ctk.CTkLabel(right,text="")
+    file_status.pack(anchor="w")
+    ctk.CTkLabel(bottom,text="Тема листа:").pack(side="left",padx=8)
+    subject=ctk.CTkEntry(bottom)
+    subject.pack(side="left",fill="x",expand=True,padx=5,pady=8)
+    subject.insert(0,"Рішення WIŚNIOWSKI для вашого проєкту")
+    def current():return blocks[selected[0]]
+    def update_list():
+        structure.delete(0,"end")
+        for b in blocks: structure.insert("end",LABELS[b["type"]]+" · "+b.get("text","")[:22].replace("\n"," "))
+        if blocks:
+            structure.selection_set(selected[0]);structure.see(selected[0])
+        file_status.configure(text=f"Файлів: {len(files)}")
+    def load_controls():
+        if not blocks:return
+        loading[0]=True
+        b=current()
+        kind.configure(text=LABELS[b["type"]])
+        editor.delete("1.0","end");editor.insert("1.0",b.get("text",""))
+        url.delete(0,"end");url.insert(0,b.get("url",""))
+        font.set(b.get("font","Arial"));size.set(str(b.get("size",28 if b["type"]=="heading" else 15)))
+        align.set(b.get("align","left"))
+        for k,w in toggles.items():w.configure(fg_color="#b62938" if b.get(k,k in ("bold",) and b["type"] in ("hero","heading","button")) else "#24528a")
+        for k,w in colors.items():w.configure(text=b.get(k,"#222222" if k=="color" else "#ffffff"))
+        loading[0]=False
+        update_list()
+    def render():
+        pending[0]=None
+        try:
+            value=encode_blocks(blocks);check_images(value,files)
+            html.load_html(preview_html(value,files,logo[0]))
+            status.configure(text="Попередній перегляд · остаточний вигляд залежить від поштового клієнта")
+        except Exception as exc:status.configure(text=str(exc))
+    def schedule():
+        if pending[0] is not None:panel.after_cancel(pending[0])
+        pending[0]=panel.after(250,render)
+    def change(*_):
+        if loading[0] or not blocks:return
+        b=current()
+        if b["type"] in ("hero","heading","text","button","features"):
+            b.update(text=editor.get("1.0","end-1c"),font=font.get(),size=int(size.get()),align=align.get())
+            if b["type"]=="button":b["url"]=url.get()
+        dirty[0]=True;schedule()
+    def toggle(key):
+        b=current()
+        b[key]=not b.get(key,key=="bold" and b["type"] in ("hero","heading","button"))
+        change();load_controls()
+    def choose_color(key):
+        result=colorchooser.askcolor(color=current().get(key,"#ffffff"),parent=win)[1]
+        if result:current()[key]=result;change();load_controls()
+    def select(_=None):
+        pos=structure.curselection()
+        if pos:selected[0]=pos[0];load_controls()
+    structure.bind("<<ListboxSelect>>",select)
+    editor.bind("<KeyRelease>",change);url.bind("<KeyRelease>",change)
+    def add_photo():
+        path=filedialog.askopenfilename(parent=win,filetypes=[("Фото","*.png *.jpg *.jpeg *.webp *.bmp")])
+        if not path:return None
+        item=inline_image(from_path(path));validate(files+[item])
+        idx=sum(m.startswith("inline:") for _,m,_ in files)
+        files.append(item);return idx
+    def replace_photo():
+        try:
+            if current()["type"]!="image":return add("image")
+            path=filedialog.askopenfilename(parent=win,filetypes=[("Фото","*.png *.jpg *.jpeg *.webp *.bmp")])
+            if not path:return
+            positions=[i for i,f in enumerate(files) if f[1].startswith("inline:")]
+            new=list(files);new[positions[current()["index"]]]=inline_image(from_path(path));validate(new);files[:]=new
+            dirty[0]=True;update_list();schedule()
+        except Exception as exc:messagebox.showerror("MailHunt",str(exc),parent=win)
+    def add_attachment():
+        try:
+            paths=filedialog.askopenfilenames(parent=win)
+            new=files+[from_path(p) for p in paths];validate(new);files[:]=new
+            dirty[0]=True;update_list()
+        except Exception as exc:messagebox.showerror("MailHunt",str(exc),parent=win)
+    def add(k):
+        if len(blocks)>=100:return
+        b={"type":k}
+        try:
+            if k=="image":
+                idx=add_photo()
+                if idx is None:return
+                b["index"]=idx
+            elif k=="space":b["height"]=24
+            elif k!="divider":
+                b.update(text=LABELS[k],color="#b62938" if k=="button" else "#ffffff" if k=="hero" else "#222222")
+                if k=="button":b["url"]="https://wisniowski.pl.ua/"
+            blocks.insert(selected[0]+1,b);selected[0]+=1;dirty[0]=True;load_controls();schedule()
+        except Exception as exc:messagebox.showerror("MailHunt",str(exc),parent=win)
+    for k,label in LABELS.items():
+        ctk.CTkButton(palette,text="+ "+label,command=lambda k=k:add(k),anchor="w").pack(fill="x",pady=2)
+    def move(delta):
+        i=selected[0];j=i+delta
+        if 0<=j<len(blocks):blocks[i],blocks[j]=blocks[j],blocks[i];selected[0]=j;dirty[0]=True;load_controls();schedule()
+    def remove():
+        if len(blocks)<=1:return
+        b=blocks.pop(selected[0])
+        if b["type"]=="image" and not any(x["type"]=="image" and x["index"]==b["index"] for x in blocks):
+            positions=[i for i,f in enumerate(files) if f[1].startswith("inline:")]
+            if b["index"]<len(positions):files.pop(positions[b["index"]])
+            for x in blocks:
+                if x["type"]=="image" and x["index"]>b["index"]:x["index"]-=1
+        selected[0]=min(selected[0],len(blocks)-1);dirty[0]=True;load_controls();schedule()
+    for label,cmd in (("↑",lambda:move(-1)),("↓",lambda:move(1)),("×",remove)):
+        ctk.CTkButton(moves,text=label,width=40,command=cmd).pack(side="left",padx=2)
+    def set_mobile(value):
+        mobile[0]=value
+        paper.pack_forget()
+        if value:
+            paper.configure(width=375);paper.pack(fill="y",expand=True,padx=8,pady=8);paper.pack_propagate(False)
+        else:
+            paper.pack_propagate(True);paper.pack(fill="both",expand=True,padx=8,pady=8)
+    for label,value in (("Десктоп",False),("Телефон",True)):
+        ctk.CTkButton(right,text=label,command=lambda v=value:set_mobile(v)).pack(fill="x",pady=3)
+    def refresh_templates():
+        with closing(connect_db()) as con:
+            with con:init_templates(con)
+            template_rows.clear();template_rows.update({r["name"]:r for r in templates(con)})
+            logo[0]=read_logo(con)
+        menu.configure(values=["Фірмовий шаблон"]+list(template_rows))
+    def load(value,force=False):
+        if dirty[0] and not force and not messagebox.askyesno("MailHunt","Замінити незбережений дизайн?",parent=win):return
+        row=template_rows.get(value)
+        if row:
+            blocks[:]=decode_blocks(row["body"]) or [{"type":"text","text":row["body"]}]
+            with closing(connect_db()) as con:files[:]=read_files(con,"template",row["id"])
+            subject.delete(0,"end");subject.insert(0,row["subject"])
+        else:
+            blocks[:]=starter();files.clear();subject.delete(0,"end");subject.insert(0,"Рішення WIŚNIOWSKI для вашого проєкту")
+        selected[0]=0;dirty[0]=False;menu.set(value);load_controls();schedule()
+    menu.configure(command=load)
+    def snapshot():
+        title=subject.get().strip()
+        if not title:raise ValueError("Вкажіть тему листа")
+        body=encode_blocks(blocks);check_images(body,files);validate(files)
+        return title,body,list(files)
+    def save():
+        name=simpledialog.askstring("MailHunt","Назва шаблону",parent=win)
+        if not name:return
+        try:
+            title,body,items=snapshot()
+            with closing(connect_db()) as con,con:
+                init_templates(con);key=save_template(con,None,name,title,body);save_files(con,"template",key,items)
+            dirty[0]=False;refresh_templates();menu.set(name.strip())
+        except Exception as exc:messagebox.showerror("MailHunt",str(exc),parent=win)
+    def apply():
+        try:
+            title,body,items=snapshot()
+            on_queue(title,body,items)
+        except Exception as exc:messagebox.showerror("MailHunt",str(exc),parent=win)
+    ctk.CTkButton(left,text="Новий лист",command=lambda:load("Фірмовий шаблон")).pack(fill="x",pady=4)
+    ctk.CTkButton(left,text="Зберегти як шаблон",command=save).pack(fill="x",pady=4)
+    ctk.CTkButton(bottom,text="Попередній перегляд",command=render).pack(side="left",padx=4)
+    ctk.CTkButton(bottom,text="До черги",fg_color="#b62938",command=apply).pack(side="right",padx=8)
+    refresh_templates();load("Фірмовий шаблон",True)
+    return refresh_templates
