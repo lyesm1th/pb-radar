@@ -5,7 +5,8 @@ from html import escape
 from urllib.parse import urlsplit
 
 PREFIX="MAILHUNT-BLOCKS-V1:"
-TYPES={"heading","text","button","image","divider"}
+TYPES={"heading","text","button","image","divider","hero","features","space"}
+FONTS={"Arial":"Arial, sans-serif","Verdana":"Verdana, sans-serif","Georgia":"Georgia, serif","Tahoma":"Tahoma, sans-serif","Trebuchet MS":"Trebuchet MS, sans-serif","Times New Roman":"Times New Roman, serif"}
 def safe_url(value):
     if not isinstance(value,str) or any(ord(c)<33 for c in value) or "\\" in value:
         raise ValueError("Некоректне посилання")
@@ -26,7 +27,7 @@ def validate_blocks(blocks):
             raise ValueError("Невідомий блок")
         k=b["type"]
         row={"type":k}
-        if k in ("heading","text","button"):
+        if k in ("heading","text","button","hero","features"):
             t=b.get("text","")
             if not isinstance(t,str) or len(t)>20000:
                 raise ValueError("Некоректний текст")
@@ -34,7 +35,16 @@ def validate_blocks(blocks):
             row["color"]=color(b.get("color","#222222" if k!="button" else "#24528a"))
             row["align"]=b.get("align","left")
             if row["align"] not in ("left","center","right"): raise ValueError("Некоректне вирівнювання")
-            row["bold"]=bool(b.get("bold",False))
+            row["bold"]=bool(b.get("bold",k in ("heading","hero","button")))
+            row["italic"]=bool(b.get("italic",False))
+            row["underline"]=bool(b.get("underline",False))
+            row["font"]=b.get("font","Arial")
+            row["size"]=b.get("size",32 if k=="hero" else 28 if k=="heading" else 15)
+            row["background"]=color(b.get("background","#252a32" if k=="hero" else "#eef0f2" if k=="features" else "#ffffff"))
+            if row["font"] not in FONTS or type(row["size"]) is not int or not 10<=row["size"]<=64: raise ValueError("Некоректний шрифт або розмір")
+        if k=="space":
+            row["height"]=b.get("height",24)
+            if type(row["height"]) is not int or not 8<=row["height"]<=100: raise ValueError("Некоректний відступ")
         if k=="button": row["url"]=safe_url(b.get("url",""))
         if k=="image":
             n=b.get("index")
@@ -51,24 +61,30 @@ def decode_blocks(body):
 def plain_body(body):
     blocks=decode_blocks(body)
     if blocks is None: return body
-    return "\n\n".join(b.get("text","")+(" — "+b["url"] if b["type"]=="button" else "") for b in blocks if b["type"] in ("heading","text","button")) or "[Зображення]"
+    return "\n\n".join(b.get("text","")+(" — "+b["url"] if b["type"]=="button" else "") for b in blocks if b["type"] in ("heading","text","button","hero","features")) or "[Зображення]"
 def render_blocks(blocks):
     parts=[]
     for b in validate_blocks(blocks):
         k=b["type"]
         if k=="divider":
             parts.append('<hr style="border:0;border-top:1px solid #d1d5db;margin:20px 0">')
+        elif k=="space":
+            parts.append(f'<div style="height:{b["height"]}px;line-height:{b["height"]}px">&nbsp;</div>')
         elif k=="image":
             parts.append(f'<div style="margin:12px 0"><img src="cid:mailhunt-image-{b["index"]}" alt="Зображення" style="display:block;width:100%;max-width:720px;height:auto"></div>')
         else:
             t=escape(b["text"]).replace("\n","<br>")
             align=b["align"]; c=b["color"]
+            font=FONTS[b["font"]]; size=b["size"]; weight="bold" if b["bold"] else "normal"
+            decoration="underline" if b["underline"] else "none"
+            italic="italic" if b["italic"] else "normal"
+            style=f"font-family:{font};font-size:{size}px;font-weight:{weight};font-style:{italic};text-decoration:{decoration};"
             if k=="button":
-                parts.append(f'<div style="text-align:{align};margin:16px 0"><a href="{escape(b["url"],quote=True)}" style="display:inline-block;background-color:{c};color:#ffffff;padding:12px 22px;border-radius:5px;font-weight:bold;text-decoration:none">{t}</a></div>')
+                parts.append(f'<div style="text-align:{align};margin:16px 0"><a href="{escape(b["url"],quote=True)}" style="display:inline-block;background-color:{c};color:#ffffff;padding:12px 22px;border-radius:5px;{style}">{t}</a></div>')
             else:
-                size="28px" if k=="heading" else "15px"
-                weight="bold" if k=="heading" or b["bold"] else "normal"
-                parts.append(f'<div style="font-family:Arial,sans-serif;font-size:{size};line-height:1.55;font-weight:{weight};color:{c};text-align:{align};margin:12px 0">{t}</div>')
+                pad="28px 24px" if k=="hero" else "16px" if k=="features" else "0"
+                border="border-left:4px solid #b62938;" if k=="hero" else ""
+                parts.append(f'<div style="{style}line-height:1.5;color:{c};background-color:{b["background"]};text-align:{align};padding:{pad};{border}margin:12px 0">{t}</div>')
     return "".join(parts)
 def check_images(body,files):
     blocks=decode_blocks(body)
