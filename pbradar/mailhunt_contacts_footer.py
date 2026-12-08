@@ -13,7 +13,10 @@ def defaults():
         {"kind":"website","label":"wisniowski.pl.ua","url":"https://wisniowski.pl.ua/"},
         {"kind":"instagram","label":"Instagram","url":"https://www.instagram.com/wisniowski_ua/"},
         {"kind":"tiktok","label":"TikTok","url":""},
-        {"kind":"linkedin","label":"LinkedIn","url":""}]
+        {"kind":"linkedin","label":"LinkedIn","url":""},
+        {"kind":"facebook","label":"Facebook","url":""},
+        {"kind":"youtube","label":"YouTube","url":""},
+        {"kind":"telegram","label":"Telegram","url":""}]
 
 def normalize(items):
     if not isinstance(items,list) or len(items)>30:raise ValueError("До 30 контактів")
@@ -32,7 +35,7 @@ def normalize(items):
             else:
                 p=urlsplit(url)
                 if p.scheme not in ("http","https") or not p.hostname or p.username or p.password:raise ValueError("Вкажіть https://...")
-        out.append({"kind":kind,"label":label or KINDS[kind],"url":url})
+        out.append({"kind":kind,"label":label or KINDS[kind],"url":url,"enabled":bool(item.get("enabled",True))})
     return out
 
 def render(items):
