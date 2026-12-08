@@ -100,7 +100,7 @@ def attach(message,files,logo=None):
             html=message.get_body(preferencelist=("html",))
         content=html.get_content()
         from html import escape
-        tag="".join(f'<div style="margin:12px 0"><img src="cid:mailhunt-image-{i}" alt="{escape(n,quote=True)}" style="display:block;width:100%;max-width:720px;height:auto"></div>' for i,(n,m,d) in enumerate(inline))
+        tag="".join(f'<div style="margin:12px 0"><img src="cid:mailhunt-image-{i}" alt="{escape(n,quote=True)}" style="display:block;width:100%;max-width:720px;height:auto"></div>' for i,(n,m,d) in enumerate(inline) if f'src="cid:mailhunt-image-{i}"' not in content)
         if logo: tag+='<div style="margin-top:8px"><img src="cid:mailhunt-signature-logo" alt="POLSKI BRAMY" style="max-width:180px;max-height:85px;height:auto;width:auto"></div>'
         # Place below signature, before the unsubscribe footer in marketing mail.
         anchor='<div style="margin-top:24px">'
