@@ -68,7 +68,7 @@ class RichEmailTests(unittest.TestCase):
         parsed=BytesParser(policy=policy.default).parsebytes(attach(msg,[]))
         html=parsed.get_body(preferencelist=("html",)).get_content()
         self.assertLess(html.index("WIŚNIOWSKI В УКРАЇНІ"),html.index("CONTENT_ONLY"))
-        self.assertLess(html.index("CONTENT_ONLY"),html.index("Підбір · Монтаж · Сервіс"))
+        self.assertLess(html.index("CONTENT_ONLY"),html.index("0 800 603 275"))
         self.assertIn("POLSKI<br>BRAMY",html)
         self.assertIn("https://example.com/unsubscribe",html)
         self.assertNotIn("mailhunt-brand-logo",html)
@@ -88,3 +88,19 @@ class RichEmailTests(unittest.TestCase):
         self.assertNotIn("14+ років",html)
         with self.assertRaises(ValueError):
             encode_blocks([{"type":"text","section":"header","text":"Header only"}])
+
+    def test_contact_footer(self):
+        from .mailhunt_contacts_footer import defaults,normalize
+        from .mailhunt_blocks import default_brand_blocks
+        body=encode_blocks(default_brand_blocks()+[{"type":"text","text":"Content"}])
+        msg=EmailMessage()
+        add_marketing_content(msg,body,"https://example.com/unsubscribe")
+        parsed=BytesParser(policy=policy.default).parsebytes(attach(msg,[]))
+        html=parsed.get_body(preferencelist=("html",)).get_content()
+        self.assertIn('href="tel:+380800603275"',html)
+        self.assertIn("mailhunt-contact-instagram",html)
+        self.assertNotIn("mailhunt-contact-tiktok",html)
+        self.assertTrue(any(p.get("Content-ID")=="<mailhunt-contact-phone>" for p in parsed.walk()))
+        self.assertIn("border-top:2px solid #b62938",html)
+        with self.assertRaises(ValueError):
+            normalize([{"kind":"instagram","label":"x","url":"javascript:alert(1)"}])
