@@ -49,6 +49,7 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
         from .mailhunt_attachments_ui import build_files
         get_files,set_files=build_files(win,panel)
         visual=[None]
+        visual_files=[None]
         def open_visual():
             from .mailhunt_design_ui import open_design
             from .mailhunt_attachments import read_logo
@@ -56,15 +57,17 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
             def apply_design(value,files):
                 from .mailhunt_design import plain
                 visual[0]=value
+                visual_files[0]=list(files)
                 body.configure(state="normal")
                 body.delete("1.0","end");body.insert("1.0",plain(value))
                 body.configure(state="disabled")
                 set_files(files)
                 design_status.configure(text="Візуальний макет активний")
-            open_design(win,visual[0] or body.get("1.0","end-1c"),get_files(),logo,apply_design)
+            open_design(win,visual[0] or body.get("1.0","end-1c"),visual_files[0] if visual[0] else get_files(),logo,apply_design)
         def reset_visual():
             if visual[0] and not messagebox.askyesno("MailHunt","Перейти до звичайного тексту без оформлення?",parent=win):return
             visual[0]=None
+            visual_files[0]=None
             body.configure(state="normal")
             design_status.configure(text="Звичайний лист")
         design_status=ctk.CTkLabel(panel,text="Звичайний лист")
@@ -168,6 +171,7 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
             menu.set(next((n for n,k in template_ids.items() if k==loaded_template[0]),"Новий лист"))
             return
         visual[0]=None
+        visual_files[0]=None
         body.configure(state="normal")
         design_status.configure(text="Звичайний лист")
         subject.delete(0,"end"); body.delete("1.0","end")
@@ -182,6 +186,8 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
             prepare(con)
             from .mailhunt_composer import composer_key
             with con:
+                if visual[0] and get_files()!=visual_files[0]:
+                    raise ValueError("Вкладення змінено поза редактором. Відкрийте візуальний конструктор та застосуйте макет повторно.")
                 key=composer_key(con,subject.get(),visual[0] or body.get("1.0","end-1c"),get_files(),loaded_template[0])
             return review_batch(con,selected(),key,repeats)
     def describe(r):
