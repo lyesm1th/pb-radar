@@ -28,3 +28,21 @@ class RichEmailTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_images(encode_blocks([{"type":"image","index":1}]),[])
         self.assertEqual(plain_body("plain"),"plain")
+
+    def test_branded_template_and_logo(self):
+        import sqlite3
+        from pbradar.mailhunt_templates import init_templates,templates
+        with sqlite3.connect(":memory:") as con:
+            init_templates(con)
+            init_templates(con)
+            row=next(r for r in templates(con) if r["id"]=="brand-html-v1")
+        logo=("logo.png","image/png",b"logo")
+        msg=EmailMessage()
+        add_marketing_content(msg,row["body"],"https://example.com/unsubscribe")
+        parsed=BytesParser(policy=policy.default).parsebytes(attach(msg,[],logo))
+        html=parsed.get_body(preferencelist=("html",)).get_content()
+        self.assertEqual(html.count('src="cid:mailhunt-signature-logo"'),1)
+        self.assertLess(html.index('cid:mailhunt-signature-logo'),html.index("Рішення для вашого проєкту"))
+        self.assertIn("wisniowski.pl.ua",html)
+        self.assertIn("https://example.com/unsubscribe",html)
+        self.assertIn("data:image/png;base64,",preview_html(row["body"],[],logo))
