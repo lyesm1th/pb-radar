@@ -80,7 +80,14 @@ def open_design(win,body,files,logo,on_apply):
             blocks[i],blocks[j]=blocks[j],blocks[i]
             rebuild()
     def remove(i):
-        blocks.pop(i)
+        old=blocks.pop(i)
+        if old.get("kind")=="image":
+            index=old["index"]
+            if not any(b.get("kind")=="image" and b.get("index")==index for b in blocks):
+                positions=[j for j,f in enumerate(assets) if is_inline(f[1])]
+                if 0<=index<len(positions): assets.pop(positions[index])
+                for b in blocks:
+                    if b.get("kind")=="image" and b["index"]>index:b["index"]-=1
         rebuild()
     def rebuild():
         for child in left.winfo_children():child.destroy()
@@ -123,7 +130,6 @@ def open_design(win,body,files,logo,on_apply):
         try:
             for b in blocks:
                 if b.get("kind")=="button" and not safe_url(b.get("url","")):raise ValueError("Вкажіть URL для кнопки")
-            used=sorted({b["index"] for b in blocks if b.get("kind")=="image"})
             # Existing inline files not explicitly positioned are preserved.
             text=encode(blocks,color(accent.get()))
             render(text,"https://example.invalid",sum(is_inline(f[1]) for f in assets),bool(logo))
