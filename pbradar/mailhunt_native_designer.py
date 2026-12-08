@@ -44,6 +44,7 @@ def build_designer(win,panel,on_queue):
     ctk.CTkLabel(left,text="Шаблон листа",font=(ctk.FONT,15,"bold")).pack(anchor="w",pady=5)
     menu=ctk.CTkOptionMenu(left,values=["Фірмовий шаблон"],width=195)
     menu.pack(fill="x",pady=5)
+    ctk.CTkLabel(left,text="Шапка й футер автоматичні",wraplength=190,text_color=ctk.MUTED).pack(anchor="w",pady=4)
     ctk.CTkLabel(left,text="Блоки",font=(ctk.FONT,15,"bold")).pack(anchor="w",pady=(12,5))
     palette=ctk.CTkFrame(left,fg_color="transparent")
     palette.pack(fill="x")
@@ -91,7 +92,7 @@ def build_designer(win,panel,on_queue):
     ctk.CTkLabel(bottom,text="Тема листа:").pack(side="left",padx=8)
     subject=ctk.CTkEntry(bottom)
     subject.pack(side="left",fill="x",expand=True,padx=5,pady=8)
-    subject.insert(0,"Рішення WIŚNIOWSKI для вашого проєкту")
+    subject.insert(0,"")
     subject.bind("<KeyRelease>",lambda _:dirty.__setitem__(0,True))
     def current():return blocks[selected[0]]
     def update_list():
@@ -116,7 +117,8 @@ def build_designer(win,panel,on_queue):
     def render():
         pending[0]=None
         try:
-            value=encode_blocks(blocks);check_images(value,files)
+            preview_blocks=blocks if any(b.get("text","").strip() or b["type"]=="image" for b in blocks) else [{"type":"text","text":"Тут буде ваш текст","color":"#667085","align":"center","size":16}]
+            value=encode_blocks(preview_blocks);check_images(value,files)
             html.load_html(preview_html(value,files,logo[0]))
             status.configure(text="Попередній перегляд · остаточний вигляд залежить від поштового клієнта")
         except Exception as exc:status.configure(text=str(exc))
@@ -217,7 +219,7 @@ def build_designer(win,panel,on_queue):
             with closing(connect_db()) as con:files[:]=read_files(con,"template",row["id"])
             subject.delete(0,"end");subject.insert(0,row["subject"])
         else:
-            blocks[:]=starter();files.clear();subject.delete(0,"end");subject.insert(0,"Рішення WIŚNIOWSKI для вашого проєкту")
+            blocks[:]=starter();files.clear();subject.delete(0,"end");subject.insert(0,"")
         selected[0]=0;dirty[0]=False;menu.set(value);load_controls();schedule()
     menu.configure(command=load)
     def snapshot():
