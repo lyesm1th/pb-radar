@@ -46,3 +46,14 @@ class RichEmailTests(unittest.TestCase):
         self.assertIn("wisniowski.pl.ua",html)
         self.assertIn("https://example.com/unsubscribe",html)
         self.assertIn("data:image/png;base64,",preview_html(row["body"],[],logo))
+
+    def test_typography_and_native_starter(self):
+        from pbradar.mailhunt_blocks import render_blocks
+        from pbradar.mailhunt_native_designer import starter
+        doc=starter()
+        doc[1].update(font="Georgia",size=34,italic=True,underline=True,bold=True)
+        rendered=render_blocks(decode_blocks(encode_blocks(doc)))
+        for token in ("font-family:Georgia, serif","font-size:34px","font-style:italic","text-decoration:underline","font-weight:bold","border-left:4px solid #b62938"):
+            self.assertIn(token,rendered)
+        with self.assertRaises(ValueError):
+            encode_blocks([{"type":"text","text":"x","font":"bad; css"}])
