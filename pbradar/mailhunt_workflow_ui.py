@@ -22,7 +22,7 @@ def prepare(con):
 
 def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=None):
     ctk.CTkLabel(panel,text="База email" if view=="contacts" else "Черга відправлення",font=(ctk.FONT,20,"bold")).pack(anchor="w",pady=8)
-    ctk.CTkLabel(panel,text="Виберіть адреси і додайте до черги." if view=="contacts" else "Оберіть шаблон та до 30 погоджених адрес для послідовного надсилання.",wraplength=760).pack(anchor="w")
+    ctk.CTkLabel(panel,text="Виберіть адреси і додайте до черги." if view=="contacts" else "Виберіть до 30 погоджених адрес. Напишіть лист або завантажте шаблон.",wraplength=760).pack(anchor="w")
     mode=ctk.CTkOptionMenu(panel,values=["Усі контакти","Клієнти CRM","Історія листування CRM","Інші контакти","Є згода","Очікують згоди","Стоп-лист"] if view=="contacts" else ["У роботі","Є згода","Очікують згоди","Стоп-лист"])
     mode.pack(anchor="w",pady=5)
     search=ctk.CTkEntry(panel,placeholder_text="Компанія або email")
@@ -42,6 +42,12 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
     if view=="queue":
         ctk.CTkLabel(panel,text="Шаблон листа").pack(anchor="w")
         menu.pack(fill="x",pady=5)
+        subject=ctk.CTkEntry(panel,placeholder_text="Тема листа")
+        subject.pack(fill="x",pady=5)
+        body=ctk.CTkTextbox(panel,height=200)
+        body.pack(fill="x",pady=5)
+        from .mailhunt_attachments_ui import build_files
+        get_files,set_files=build_files(win,panel)
     state=ctk.CTkLabel(panel,text="",wraplength=760)
     state.pack(anchor="w",pady=5)
     output=ctk.CTkTextbox(panel,height=160)
@@ -91,7 +97,7 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
         with closing(connect_db()) as con:
             prepare(con)
             data=work_rows(con,view=="queue")
-            ts=templates(con)
+            ts=[r for r in templates(con) if not r["id"].startswith("compose:")]
         needle=search.get().strip().casefold()
         choice=mode.get()
         data=[r for r in data if (choice!="Клієнти CRM" or r["crm"]) and (choice!="Інші контакти" or not r["crm"]) and needle in (r["company"]+" "+r["email"]).casefold()]
@@ -100,8 +106,8 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
         if choice in statuses: data=[r for r in data if r["status"]==statuses[choice]]
         old=menu.get()
         template_ids.clear(); template_ids.update({r["name"]:r["id"] for r in ts})
-        menu.configure(values=list(template_ids) or ["—"])
-        menu.set(old if old in template_ids else next(iter(template_ids),"—"))
+        menu.configure(values=["Новий лист"]+list(template_ids))
+        menu.set(old if old in template_ids else "Новий лист")
         table.delete(*table.get_children()); records.clear(); displayed.clear()
         for i,r in enumerate(data):
             key=str(i); records[key]=r["email"]
@@ -127,10 +133,31 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
             if not remove and on_queue: on_queue()
         except Exception as exc:
             messagebox.showerror("MailHunt",str(exc),parent=win)
+    loaded_template=[None]
+    def load_composer(label):
+        if busy[0]: return
+        from .mailhunt_attachments import read_files
+        with closing(connect_db()) as con:
+            prepare(con)
+            row=next((r for r in templates(con) if r["id"]==template_ids.get(label)),None)
+            files=read_files(con,"template",row["id"]) if row else []
+        if (subject.get() or body.get("1.0","end-1c") or get_files()) and not messagebox.askyesno("MailHunt","Замінити поточний текст і вкладення?",parent=win):
+            menu.set(next((n for n,k in template_ids.items() if k==loaded_template[0]),"Новий лист"))
+            return
+        subject.delete(0,"end"); body.delete("1.0","end")
+        loaded_template[0]=row["id"] if row else None
+        if row:
+            subject.insert(0,row["subject"]); body.insert("1.0",row["body"])
+        set_files(files)
+    if view=="queue":
+        menu.configure(command=load_composer)
     def preview(repeats=None):
         with closing(connect_db()) as con:
             prepare(con)
-            return review_batch(con,selected(),template_ids.get(menu.get(),""),repeats)
+            from .mailhunt_composer import composer_key
+            with con:
+                key=composer_key(con,subject.get(),body.get("1.0","end-1c"),get_files(),loaded_template[0])
+            return review_batch(con,selected(),key,repeats)
     def describe(r):
         from .mailhunt_attachments import describe_files
         return describe_files(r["files"],r["logo"])+"\n\n"+ "Тема: "+r["subject"]+"\n\n"+r["body"]+"\n\n[Персональне HTTPS-посилання відписки додається автоматично]\n\nГотові:\n"+"\n".join(r["ready"])+"\n\nВиключені:\n"+"\n".join(a+" — "+b for a,b in r["excluded"])
@@ -254,7 +281,7 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
     if view=="queue":
         commands=ctk.CTkFrame(panel,fg_color="transparent")
         commands.pack(fill="x",before=output,pady=5)
-        for label,cmd in (("Попередній перегляд",show_preview),("Запустити розсилку",lambda:run(True)),("Перевірити відписки",lambda:run(False))):
+        for label,cmd in (("Перегляд і надсилання",show_preview),("Перевірити відписки",lambda:run(False))):
             ctk.CTkButton(commands,text=label,command=cmd).pack(side="left",padx=4)
     refresh()
     return refresh
