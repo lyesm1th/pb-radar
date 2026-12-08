@@ -115,6 +115,10 @@ def attach(message,files,logo=None):
         anchor='<div style="margin-top:24px">'
         if tag: content=content.replace(anchor,tag+anchor,1) if anchor in content else content.replace("</body>",tag+"</body>",1)
         html.set_content(content,subtype="html")
+        from .mailhunt_contacts_footer import KINDS,icon
+        for kind in KINDS:
+            if f'src="cid:mailhunt-contact-{kind}"' in content:
+                html.add_related(icon(kind),maintype="image",subtype="png",cid=f"<mailhunt-contact-{kind}>",filename=kind+".png",disposition="inline")
         for i,(n,m,d) in enumerate(inline):
             html.add_related(d,maintype="image",subtype="jpeg",cid=f"<mailhunt-image-{i}>",filename=n,disposition="inline")
         if logo: html.add_related(logo[2],maintype="image",subtype="png",cid="<mailhunt-signature-logo>",filename="logo.png",disposition="inline")
