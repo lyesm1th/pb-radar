@@ -64,9 +64,8 @@ def build_designer(win,panel,on_queue):
     viewport.grid(row=1,column=0,sticky="nsew",padx=6,pady=(0,6))
     paper=tk.Frame(viewport,bg="#ffffff")
     paper.pack(fill="both",expand=True,padx=8,pady=8)
-    html=HtmlFrame(paper,messages_enabled=False, javascript_enabled=False)
+    html=HtmlFrame(paper,messages_enabled=False, javascript_enabled=False, on_link_click=lambda url:None)
     html.pack(fill="both",expand=True)
-    html.on_link_click=lambda url:None
     status=ctk.CTkLabel(center,text="",text_color=ctk.MUTED)
     status.grid(row=2,column=0,sticky="ew",padx=8)
     ctk.CTkLabel(right,text="Стилі елемента",font=(ctk.FONT,15,"bold")).pack(anchor="w",pady=5)
@@ -99,6 +98,7 @@ def build_designer(win,panel,on_queue):
     subject=ctk.CTkEntry(bottom)
     subject.pack(side="left",fill="x",expand=True,padx=5,pady=8)
     subject.insert(0,"Рішення WIŚNIOWSKI для вашого проєкту")
+    subject.bind("<KeyRelease>",lambda _:dirty.__setitem__(0,True))
     def current():return blocks[selected[0]]
     def update_list():
         structure.delete(0,"end")
@@ -214,6 +214,7 @@ def build_designer(win,panel,on_queue):
             template_rows.clear();template_rows.update({r["name"]:r for r in templates(con)})
             logo[0]=read_logo(con)
         menu.configure(values=["Фірмовий шаблон"]+list(template_rows))
+        schedule()
     def load(value,force=False):
         if dirty[0] and not force and not messagebox.askyesno("MailHunt","Замінити незбережений дизайн?",parent=win):return
         row=template_rows.get(value)
