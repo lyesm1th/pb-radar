@@ -20,6 +20,16 @@ def init_templates(con):
         con.execute("INSERT OR IGNORE INTO mh_templates VALUES(?,?,?,?,?)",
                     (key,name,subject,body,now()))
 
+    from .mailhunt_blocks import encode_blocks
+    brand=encode_blocks([
+        {"type":"heading","text":"Рішення для вашого проєкту","color":"#252a32"},
+        {"type":"text","text":"Добрий день!\n\nПропонуємо ознайомитися з рішеннями WIŚNIOWSKI для житлових і промислових об’єктів. Допоможемо з підбором, монтажем та сервісом.","color":"#394150"},
+        {"type":"button","text":"Переглянути рішення","url":"https://wisniowski.pl.ua/","color":"#b62938","align":"left"},
+        {"type":"divider"},
+        {"type":"text","text":"З повагою,\nКоманда POLSKI BRAMY","color":"#525966"}])
+    con.execute("INSERT OR IGNORE INTO mh_templates VALUES(?,?,?,?,?)",
+                ("brand-html-v1","POLSKI BRAMY — універсальний HTML","Рішення WIŚNIOWSKI для вашого проєкту",brand,now()))
+
 
 def templates(con):
     return [dict(id=r[0],name=r[1],subject=r[2],body=r[3])
