@@ -12,7 +12,7 @@ from .mailhunt_attachments import read_logo, read_files, save_files, from_path, 
 from .mailhunt_templates import init_templates, templates, save_template
 from .mailhunt_html_editor import preview_html
 
-LABELS={"hero":"Банер / заголовок","heading":"Заголовок","text":"Текст","button":"Кнопка","image":"Зображення","features":"Переваги","divider":"Розділювач","space":"Відступ"}
+LABELS={"hero":"Банер / заголовок","heading":"Заголовок","text":"Текст","button":"Кнопка","image":"Зображення","features":"Переваги","divider":"Розділювач","space":"Відступ","contacts":"Контакти та соцмережі"}
 
 def starter():
     # No campaign-specific claims or filler in the fixed brand frame.
@@ -88,6 +88,7 @@ def build_designer(win,panel,on_queue):
         ctk.CTkLabel(right,text=label).pack(anchor="w",pady=(6,0))
         e=ctk.CTkButton(right,text="#ffffff",command=lambda k=key:choose_color(k))
         e.pack(fill="x",pady=3);colors[key]=e
+    ctk.CTkButton(right,text="Редагувати контакти",command=lambda:edit_contacts()).pack(fill="x",pady=5)
     ctk.CTkButton(right,text="Змінити фото",command=lambda:replace_photo()).pack(fill="x",pady=5)
     ctk.CTkButton(right,text="Додати вкладення",command=lambda:add_attachment()).pack(fill="x",pady=5)
     file_status=ctk.CTkLabel(right,text="")
@@ -172,6 +173,43 @@ def build_designer(win,panel,on_queue):
             new=files+[from_path(p) for p in paths];validate(new);files[:]=new
             dirty[0]=True;update_list()
         except Exception as exc:messagebox.showerror("MailHunt",str(exc),parent=win)
+    def edit_contacts():
+        from .mailhunt_contacts_footer import KINDS,normalize,defaults
+        b=current()
+        if b["type"]!="contacts":
+            found=next((i for i,x in enumerate(blocks) if x["type"]=="contacts"),None)
+            if found is None:
+                blocks.append({"type":"contacts","section":"footer","items":defaults()})
+                found=len(blocks)-1
+                dirty[0]=True
+            selected[0]=found;load_controls();b=current()
+        dialog=ctk.CTkToplevel(win)
+        dialog.title("MailHunt · Контакти та соціальні мережі")
+        dialog.geometry("850x500");dialog.transient(win);dialog.grab_set()
+        ctk.CTkLabel(dialog,text="Тип · назва · адреса посилання",font=(ctk.FONT,16,"bold")).pack(anchor="w",padx=12,pady=8)
+        ctk.CTkLabel(dialog,text="Порожні посилання не відображаються в листі. Телефон: tel:+380..., email: mailto:...").pack(anchor="w",padx=12)
+        panel_rows=ctk.CTkScrollableFrame(dialog);panel_rows.pack(fill="both",expand=True,padx=12,pady=8)
+        rows=[]
+        names={v:k for k,v in KINDS.items()}
+        def add_row(item=None):
+            if len(rows)>=30:return
+            item=item or {"kind":"other","label":"","url":""}
+            row=ctk.CTkFrame(panel_rows,fg_color="transparent");row.pack(fill="x",pady=4)
+            typ=ctk.CTkOptionMenu(row,values=list(names),width=120);typ.set(KINDS[item["kind"]]);typ.pack(side="left",padx=3)
+            label=ctk.CTkEntry(row,width=155);label.insert(0,item["label"]);label.pack(side="left",padx=3)
+            link=ctk.CTkEntry(row);link.insert(0,item["url"]);link.pack(side="left",fill="x",expand=True,padx=3)
+            record=(row,typ,label,link);rows.append(record)
+            def delete():rows.remove(record);row.destroy()
+            ctk.CTkButton(row,text="×",width=32,command=delete).pack(side="left",padx=3)
+        for item in b.get("items",[]):add_row(item)
+        bar=ctk.CTkFrame(dialog,fg_color="transparent");bar.pack(fill="x",padx=12,pady=8)
+        def apply_contacts():
+            try:
+                items=normalize([{"kind":names[t.get()],"label":l.get(),"url":u.get()} for _,t,l,u in rows])
+                b["items"]=items;dirty[0]=True;load_controls();schedule();dialog.destroy()
+            except ValueError as exc:messagebox.showerror("MailHunt",str(exc),parent=dialog)
+        ctk.CTkButton(bar,text="+ Додати контакт",command=add_row).pack(side="left")
+        ctk.CTkButton(bar,text="Застосувати",fg_color="#b62938",command=apply_contacts).pack(side="right")
     def add(k):
         if len(blocks)>=100:return
         b={"type":k,"section":current().get("section","body")}
@@ -180,11 +218,15 @@ def build_designer(win,panel,on_queue):
                 idx=add_photo()
                 if idx is None:return
                 b["index"]=idx
+            elif k=="contacts":
+                from .mailhunt_contacts_footer import defaults
+                b["items"]=defaults();b["section"]="footer"
             elif k=="space":b["height"]=24
             elif k!="divider":
                 b.update(text=LABELS[k],color="#b62938" if k=="button" else "#ffffff" if k=="hero" else "#222222")
                 if k=="button":b["url"]="https://wisniowski.pl.ua/"
             blocks.insert(selected[0]+1,b);selected[0]+=1;dirty[0]=True;load_controls();schedule()
+            if k=="contacts":edit_contacts()
         except Exception as exc:messagebox.showerror("MailHunt",str(exc),parent=win)
     for k,label in LABELS.items():
         ctk.CTkButton(palette,text="+ "+label,command=lambda k=k:add(k),anchor="w").pack(fill="x",pady=2)
