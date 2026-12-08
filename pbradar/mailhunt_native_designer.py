@@ -7,7 +7,7 @@ from PIL import Image
 import customtkinter as ui
 from . import mailhunt_theme as ctk
 from .core import connect_db
-from .mailhunt_blocks import FONTS, encode_blocks, decode_blocks, check_images
+from .mailhunt_blocks import FONTS, encode_blocks, decode_blocks, check_images, default_brand_blocks
 from .mailhunt_attachments import read_logo, read_files, save_files, from_path, inline_image, validate
 from .mailhunt_templates import init_templates, templates, save_template
 from .mailhunt_html_editor import preview_html
@@ -16,13 +16,13 @@ LABELS={"hero":"Банер / заголовок","heading":"Заголовок",
 
 def starter():
     # No campaign-specific claims or filler in the fixed brand frame.
-    return [{"type":"text","text":"","size":16,"color":"#252a32"}]
+    return default_brand_blocks()[:1]+[{"type":"text","text":"","size":16,"color":"#252a32"}]+default_brand_blocks()[1:]
 
 def build_designer(win,panel,on_queue):
     from tkinterweb import HtmlFrame
     blocks=starter()
     files=[]
-    selected=[0]
+    selected=[1]
     loading=[False]
     pending=[None]
     mobile=[False]
@@ -44,7 +44,7 @@ def build_designer(win,panel,on_queue):
     ctk.CTkLabel(left,text="Шаблон листа",font=(ctk.FONT,15,"bold")).pack(anchor="w",pady=5)
     menu=ctk.CTkOptionMenu(left,values=["Фірмовий шаблон"],width=195)
     menu.pack(fill="x",pady=5)
-    ctk.CTkLabel(left,text="Шапка й футер автоматичні",wraplength=190,text_color=ctk.MUTED).pack(anchor="w",pady=4)
+    ctk.CTkLabel(left,text="Шапка, зміст і футер редагуються",wraplength=190,text_color=ctk.MUTED).pack(anchor="w",pady=4)
     ctk.CTkLabel(left,text="Блоки",font=(ctk.FONT,15,"bold")).pack(anchor="w",pady=(12,5))
     palette=ctk.CTkFrame(left,fg_color="transparent")
     palette.pack(fill="x")
@@ -66,6 +66,9 @@ def build_designer(win,panel,on_queue):
     ctk.CTkLabel(right,text="Стилі елемента",font=(ctk.FONT,15,"bold")).pack(anchor="w",pady=5)
     kind=ctk.CTkLabel(right,text="")
     kind.pack(anchor="w")
+    section=ctk.CTkOptionMenu(right,values=["Шапка","Зміст","Футер"],command=lambda _:change())
+    section.pack(fill="x",pady=4)
+    sections={"Шапка":"header","Зміст":"body","Футер":"footer"}
     editor=ctk.CTkTextbox(right,height=140,wrap="word")
     editor.pack(fill="x",pady=5)
     url=ctk.CTkEntry(right,placeholder_text="https://…")
@@ -97,7 +100,7 @@ def build_designer(win,panel,on_queue):
     def current():return blocks[selected[0]]
     def update_list():
         structure.delete(0,"end")
-        for b in blocks: structure.insert("end",LABELS[b["type"]]+" · "+b.get("text","")[:22].replace("\n"," "))
+        for b in blocks: structure.insert("end",next(k for k,v in sections.items() if v==b.get("section","body"))+" / "+LABELS[b["type"]]+" · "+b.get("text","")[:22].replace("\n"," "))
         if blocks:
             structure.selection_set(selected[0]);structure.see(selected[0])
         file_status.configure(text=f"Файлів: {len(files)}")
@@ -106,6 +109,7 @@ def build_designer(win,panel,on_queue):
         loading[0]=True
         b=current()
         kind.configure(text=LABELS[b["type"]])
+        section.set(next(k for k,v in sections.items() if v==b.get("section","body")))
         editor.delete("1.0","end");editor.insert("1.0",b.get("text",""))
         url.delete(0,"end");url.insert(0,b.get("url",""))
         font.set(b.get("font","Arial"));size.set(str(b.get("size",28 if b["type"]=="heading" else 15)))
@@ -117,7 +121,9 @@ def build_designer(win,panel,on_queue):
     def render():
         pending[0]=None
         try:
-            preview_blocks=blocks if any(b.get("text","").strip() or b["type"]=="image" for b in blocks) else [{"type":"text","text":"Тут буде ваш текст","color":"#667085","align":"center","size":16}]
+            preview_blocks=list(blocks)
+            if not any((b.get("text","").strip() or b["type"]=="image") and b.get("section","body")=="body" for b in blocks):
+                preview_blocks.append({"type":"text","text":"Тут буде ваш текст","color":"#999999","align":"center","size":16})
             value=encode_blocks(preview_blocks);check_images(value,files)
             html.load_html(preview_html(value,files,logo[0]))
             status.configure(text="Попередній перегляд · остаточний вигляд залежить від поштового клієнта")
@@ -128,6 +134,7 @@ def build_designer(win,panel,on_queue):
     def change(*_):
         if loading[0] or not blocks:return
         b=current()
+        b["section"]=sections[section.get()]
         if b["type"] in ("hero","heading","text","button","features"):
             b.update(text=editor.get("1.0","end-1c"),font=font.get(),size=int(size.get()),align=align.get())
             if b["type"]=="button":b["url"]=url.get()
@@ -167,7 +174,7 @@ def build_designer(win,panel,on_queue):
         except Exception as exc:messagebox.showerror("MailHunt",str(exc),parent=win)
     def add(k):
         if len(blocks)>=100:return
-        b={"type":k}
+        b={"type":k,"section":current().get("section","body")}
         try:
             if k=="image":
                 idx=add_photo()
@@ -216,11 +223,13 @@ def build_designer(win,panel,on_queue):
         row=template_rows.get(value)
         if row:
             blocks[:]=decode_blocks(row["body"]) or [{"type":"text","text":row["body"]}]
+            if not any(b.get("section") in ("header","footer") for b in blocks):
+                blocks[:]=default_brand_blocks()[:1]+blocks+default_brand_blocks()[1:]
             with closing(connect_db()) as con:files[:]=read_files(con,"template",row["id"])
             subject.delete(0,"end");subject.insert(0,row["subject"])
         else:
             blocks[:]=starter();files.clear();subject.delete(0,"end");subject.insert(0,"")
-        selected[0]=0;dirty[0]=False;menu.set(value);load_controls();schedule()
+        selected[0]=next((i for i,b in enumerate(blocks) if b.get("section","body")=="body"),0);dirty[0]=False;menu.set(value);load_controls();schedule()
     menu.configure(command=load)
     def snapshot():
         title=subject.get().strip()
@@ -241,6 +250,11 @@ def build_designer(win,panel,on_queue):
             title,body,items=snapshot()
             on_queue(title,body,items)
         except Exception as exc:messagebox.showerror("MailHunt",str(exc),parent=win)
+    def reset_brand():
+        blocks[:]=default_brand_blocks()[:1]+[b for b in blocks if b.get("section","body")=="body"]+default_brand_blocks()[1:]
+        selected[0]=next((i for i,b in enumerate(blocks) if b.get("section","body")=="body"),0)
+        dirty[0]=True;load_controls();schedule()
+    ctk.CTkButton(left,text="Відновити фірмовий стиль",command=reset_brand).pack(fill="x",pady=4)
     ctk.CTkButton(left,text="Новий лист",command=lambda:load("Фірмовий шаблон")).pack(fill="x",pady=4)
     ctk.CTkButton(left,text="Зберегти як шаблон",command=save).pack(fill="x",pady=4)
     ctk.CTkButton(bottom,text="Попередній перегляд",command=render).pack(side="left",padx=4)
