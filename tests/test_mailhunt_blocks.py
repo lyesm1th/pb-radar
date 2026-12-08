@@ -90,7 +90,7 @@ class RichEmailTests(unittest.TestCase):
             encode_blocks([{"type":"text","section":"header","text":"Header only"}])
 
     def test_contact_footer(self):
-        from .mailhunt_contacts_footer import defaults,normalize
+        from pbradar.mailhunt_contacts_footer import defaults,normalize
         from .mailhunt_blocks import default_brand_blocks
         body=encode_blocks(default_brand_blocks()+[{"type":"text","text":"Content"}])
         msg=EmailMessage()
