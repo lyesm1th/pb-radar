@@ -10,3 +10,5 @@ openpyxl>=3.1,<4
 
 google-auth>=2.35,<3
 google-auth-oauthlib>=1.2,<2
+
+tkinterweb>=4.2,<5
