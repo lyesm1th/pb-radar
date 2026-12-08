@@ -91,8 +91,10 @@ def describe_files(files,logo=None):
 def attach(message,files,logo=None):
     validate(list(files)+([logo] if logo else []))
     inline=[(n,m,d) for n,m,d in files if is_inline(m)]
-    if logo or inline:
-        html=message.get_body(preferencelist=("html",))
+    existing=message.get_body(preferencelist=("html",))
+    branded=existing is not None and "<!--mailhunt-brand-logo-->" in existing.get_content()
+    if logo or inline or branded:
+        html=existing
         if html is None:
             from html import escape
             text=message.get_body(preferencelist=("plain",)).get_content()
@@ -105,7 +107,9 @@ def attach(message,files,logo=None):
             content=content.replace("<!--mailhunt-brand-images-->",tag,1)
             tag=""
             if logo:
-                content=content.replace("<!--mailhunt-brand-logo-->",'<img src="cid:mailhunt-signature-logo" alt="POLSKI BRAMY" width="180" style="display:block;max-width:100%;height:auto;margin-bottom:12px">',1)
+                content=content.replace("<!--mailhunt-brand-logo-->",'<img src="cid:mailhunt-signature-logo" alt="POLSKI BRAMY" width="180" style="display:block;max-width:100%;height:auto;margin:0">',1)
+            else:
+                content=content.replace("<!--mailhunt-brand-logo-->",'<strong style="font-size:18px;color:#161d27;line-height:1.1">POLSKI<br>BRAMY</strong>',1)
         elif logo: tag+='<div style="margin-top:8px"><img src="cid:mailhunt-signature-logo" alt="POLSKI BRAMY" style="max-width:180px;max-height:85px;height:auto;width:auto"></div>'
         # Place below signature, before the unsubscribe footer in marketing mail.
         anchor='<div style="margin-top:24px">'
