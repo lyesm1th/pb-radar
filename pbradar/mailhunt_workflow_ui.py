@@ -49,22 +49,31 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
         from .mailhunt_attachments_ui import build_files
         get_files,set_files=build_files(win,panel)
         rich=[None]
+        rich_files=[None]
         editor_close=[None]
         def get_body():
             return rich[0] if rich[0] is not None else body.get("1.0","end-1c")
         def set_body(value):
             from .mailhunt_blocks import decode_blocks,plain_body
+            from .mailhunt_attachments import signature
             rich[0]=value if decode_blocks(value) is not None else None
+            rich_files[0]=signature(get_files()) if rich[0] is not None else None
             body.configure(state="normal")
             body.delete("1.0","end"); body.insert("1.0",plain_body(value))
             if rich[0] is not None: body.configure(state="disabled")
+        def verify_design_files():
+            from .mailhunt_attachments import signature
+            if rich[0] is not None and rich_files[0]!=signature(get_files()):
+                raise ValueError("Вкладення змінилися. Відкрийте HTML-редактор і підтвердіть розміщення зображень.")
         def edit_html():
             from .mailhunt_html_editor import open_editor
             from .mailhunt_attachments import read_logo,signature
             if busy[0]: return
             if editor_close[0]: editor_close[0]()
             original=get_body(); files=get_files(); fingerprint=signature(files)
-            with closing(connect_db()) as con: logo=read_logo(con)
+            with closing(connect_db()) as con:
+                prepare(con)
+                logo=read_logo(con)
             def applied(value):
                 if busy[0] or get_body()!=original or signature(get_files())!=fingerprint:
                     messagebox.showerror("MailHunt","Лист або вкладення змінилися. Відкрийте редактор заново.",parent=win); return
@@ -80,6 +89,7 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
             name=simpledialog.askstring("MailHunt","Назва нового шаблону",parent=win)
             if not name: return
             try:
+                verify_design_files()
                 files=get_files(); check_images(get_body(),files)
                 with closing(connect_db()) as con:
                     prepare(con)
@@ -90,7 +100,11 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
             except Exception as exc: messagebox.showerror("MailHunt",str(exc),parent=win)
         toolbar=ctk.CTkFrame(panel,fg_color="transparent")
         toolbar.pack(fill="x",pady=5)
-        for label,cmd in (("HTML-редактор",edit_html),("Зберегти як шаблон",save_design),("Звичайний текст",lambda:set_body(__import__("pbradar.mailhunt_blocks",fromlist=["plain_body"]).plain_body(get_body())))):
+        def convert_plain():
+            from .mailhunt_blocks import plain_body
+            if not busy[0] and (rich[0] is None or messagebox.askyesno("MailHunt","Видалити форматування HTML?",parent=win)):
+                set_body(plain_body(get_body()))
+        for label,cmd in (("HTML-редактор",edit_html),("Зберегти як шаблон",save_design),("Звичайний текст",convert_plain)):
             ctk.CTkButton(toolbar,text=label,command=cmd).pack(side="left",padx=4)
     state=ctk.CTkLabel(panel,text="",wraplength=760)
     state.pack(anchor="w",pady=5)
@@ -190,12 +204,13 @@ def build_workflow(win,panel,view="queue",on_edit=None,on_queue=None,on_import=N
             return
         subject.delete(0,"end"); set_body("")
         loaded_template[0]=row["id"] if row else None
+        set_files(files)
         if row:
             subject.insert(0,row["subject"]); set_body(row["body"])
-        set_files(files)
     if view=="queue":
         menu.configure(command=load_composer)
     def preview(repeats=None):
+        verify_design_files()
         with closing(connect_db()) as con:
             prepare(con)
             from .mailhunt_composer import composer_key
