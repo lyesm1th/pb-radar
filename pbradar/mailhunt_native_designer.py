@@ -59,6 +59,9 @@ def build_designer(win,panel,on_queue):
     viewport.grid(row=1,column=0,sticky="nsew",padx=6,pady=(0,6))
     paper=tk.Frame(viewport,bg="#ffffff")
     paper.configure(width=640);paper.pack(fill="y",expand=True,padx=8,pady=8);paper.pack_propagate(False)
+    def resize_paper(event):
+        paper.configure(width=min(375 if mobile[0] else 640,max(100,event.width-20)))
+    viewport.bind("<Configure>",resize_paper,add="+")
     html=HtmlFrame(paper,messages_enabled=False, javascript_enabled=False, on_link_click=lambda url:preview_link(url))
     html.pack(fill="both",expand=True)
     status=ctk.CTkLabel(center,text="",text_color=ctk.MUTED)
@@ -268,7 +271,8 @@ def build_designer(win,panel,on_queue):
         if value:
             paper.configure(width=375);paper.pack(fill="y",expand=True,padx=8,pady=8);paper.pack_propagate(False)
         else:
-            paper.pack_propagate(True);paper.pack(fill="both",expand=True,padx=8,pady=8)
+            paper.configure(width=640);paper.pack(fill="y",expand=True,padx=8,pady=8);paper.pack_propagate(False)
+        paper.configure(width=min(375 if value else 640,max(100,viewport.winfo_width()-20)))
     for label,value in (("Десктоп · 640 px",False),("Телефон · 375 px",True)):
         ctk.CTkButton(right,text=label,command=lambda v=value:set_mobile(v)).pack(fill="x",pady=3)
     def refresh_templates():
