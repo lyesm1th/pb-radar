@@ -23,12 +23,28 @@ def read_files(con,kind,owner):
         """SELECT l.name,l.mime,b.data FROM mh_file_links l JOIN mh_file_blobs b ON b.hash=l.hash
         WHERE l.kind=? AND l.owner=? ORDER BY l.position""",(kind,str(owner)))]
 
+INLINE_PREFIX="inline:"
+def is_inline(mime):
+    return mime.startswith(INLINE_PREFIX)
+
+def inline_image(item):
+    from PIL import Image,ImageOps
+    name,mime,data=item
+    with Image.open(io.BytesIO(data)) as source:
+        image=ImageOps.exif_transpose(source).convert("RGB")
+        image.thumbnail((1200,2400),Image.Resampling.LANCZOS)
+        out=io.BytesIO()
+        image.save(out,format="JPEG",quality=90,optimize=True)
+    return (Path(name).stem+".jpg",INLINE_PREFIX+"image/jpeg",out.getvalue())
+
 def validate(files):
     if sum(len(x[2]) for x in files)>LIMIT:
         raise ValueError("Вкладення понад 25 МБ. Додайте посилання Google Drive у текст листа.")
     for name,mime,data in files:
         if not name or any(c in name for c in "\r\n") or any(x.lower() in BLOCKED for x in Path(name).suffixes):
             raise ValueError("Gmail блокує цей тип вкладення: "+name)
+        if is_inline(mime) and mime!=INLINE_PREFIX+"image/jpeg":
+            raise ValueError("Некоректне вбудоване зображення")
         if "/" not in mime or not data:
             raise ValueError("Некоректне або порожнє вкладення: "+name)
 
@@ -70,11 +86,12 @@ def read_logo(con):
     return logo_from_path(default) if default.is_file() else None
 
 def describe_files(files,logo=None):
-    return "Вкладення: "+(", ".join(f"{n} ({len(d)/1_000_000:.2f} МБ)" for n,m,d in files) or "немає")+f"\nЗагалом: {sum(len(d) for n,m,d in files)/1_000_000:.2f} МБ"+("\nЛоготип у підписі" if logo else "")
+    return "Вкладення: "+(", ".join(f"{n} ({'в листі' if is_inline(m) else 'файл'}, {len(d)/1_000_000:.2f} МБ)" for n,m,d in files) or "немає")+f"\nЗагалом: {sum(len(d) for n,m,d in files)/1_000_000:.2f} МБ"+("\nЛоготип у підписі" if logo else "")
 
 def attach(message,files,logo=None):
     validate(list(files)+([logo] if logo else []))
-    if logo:
+    inline=[(n,m,d) for n,m,d in files if is_inline(m)]
+    if logo or inline:
         html=message.get_body(preferencelist=("html",))
         if html is None:
             from html import escape
@@ -82,13 +99,18 @@ def attach(message,files,logo=None):
             message.add_alternative("<html><body>"+escape(text).replace("\n","<br>")+"</body></html>",subtype="html")
             html=message.get_body(preferencelist=("html",))
         content=html.get_content()
-        tag='<div style="margin-top:8px"><img src="cid:mailhunt-signature-logo" alt="POLSKI BRAMY" style="max-width:180px;max-height:85px;height:auto;width:auto"></div>'
+        from html import escape
+        tag="".join(f'<div style="margin:12px 0"><img src="cid:mailhunt-image-{i}" alt="{escape(n,quote=True)}" style="display:block;width:100%;max-width:720px;height:auto"></div>' for i,(n,m,d) in enumerate(inline))
+        if logo: tag+='<div style="margin-top:8px"><img src="cid:mailhunt-signature-logo" alt="POLSKI BRAMY" style="max-width:180px;max-height:85px;height:auto;width:auto"></div>'
         # Place below signature, before the unsubscribe footer in marketing mail.
         anchor='<div style="margin-top:24px">'
         content=content.replace(anchor,tag+anchor,1) if anchor in content else content.replace("</body>",tag+"</body>",1)
         html.set_content(content,subtype="html")
-        html.add_related(logo[2],maintype="image",subtype="png",cid="<mailhunt-signature-logo>",filename="logo.png",disposition="inline")
+        for i,(n,m,d) in enumerate(inline):
+            html.add_related(d,maintype="image",subtype="jpeg",cid=f"<mailhunt-image-{i}>",filename=n,disposition="inline")
+        if logo: html.add_related(logo[2],maintype="image",subtype="png",cid="<mailhunt-signature-logo>",filename="logo.png",disposition="inline")
     for name,mime,data in files:
+        if is_inline(mime): continue
         main,sub=mime.split("/",1)
         message.add_attachment(data,maintype=main,subtype=sub,filename=name)
     raw=message.as_bytes()
