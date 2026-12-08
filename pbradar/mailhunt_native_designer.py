@@ -55,11 +55,11 @@ def build_designer(win,panel,on_queue):
     moves.pack(fill="x")
     toolbar=ctk.CTkFrame(center,fg_color="transparent")
     toolbar.grid(row=0,column=0,sticky="ew",padx=6,pady=6)
-    viewport=ctk.CTkFrame(center,fg_color="#273548")
+    viewport=ctk.CTkFrame(center,fg_color="#e6e8ec",corner_radius=8)
     viewport.grid(row=1,column=0,sticky="nsew",padx=6,pady=(0,6))
     paper=tk.Frame(viewport,bg="#ffffff")
-    paper.pack(fill="both",expand=True,padx=8,pady=8)
-    html=HtmlFrame(paper,messages_enabled=False, javascript_enabled=False, on_link_click=lambda url:None)
+    paper.configure(width=640);paper.pack(fill="y",expand=True,padx=8,pady=8);paper.pack_propagate(False)
+    html=HtmlFrame(paper,messages_enabled=False, javascript_enabled=False, on_link_click=lambda url:preview_link(url))
     html.pack(fill="both",expand=True)
     status=ctk.CTkLabel(center,text="",text_color=ctk.MUTED)
     status.grid(row=2,column=0,sticky="ew",padx=8)
@@ -119,6 +119,12 @@ def build_designer(win,panel,on_queue):
         for k,w in colors.items():w.configure(text=b.get(k,"#222222" if k=="color" else "#ffffff"))
         loading[0]=False
         update_list()
+    def preview_link(url):
+        from urllib.parse import urlsplit
+        from tkinter import messagebox
+        import webbrowser
+        if urlsplit(url).scheme in ("http","https","tel","mailto") and "example.invalid" not in url:
+            if messagebox.askyesno("MailHunt",f"Відкрити посилання?\n{url}",parent=win): webbrowser.open(url)
     def render():
         pending[0]=None
         try:
@@ -185,7 +191,7 @@ def build_designer(win,panel,on_queue):
             selected[0]=found;load_controls();b=current()
         dialog=ctk.CTkToplevel(win)
         dialog.title("MailHunt · Контакти та соціальні мережі")
-        dialog.geometry("850x500");dialog.transient(win);dialog.grab_set()
+        dialog.geometry("940x500");dialog.transient(win);dialog.grab_set()
         ctk.CTkLabel(dialog,text="Тип · назва · адреса посилання",font=(ctk.FONT,16,"bold")).pack(anchor="w",padx=12,pady=8)
         ctk.CTkLabel(dialog,text="Порожні посилання не відображаються в листі. Телефон: tel:+380..., email: mailto:...").pack(anchor="w",padx=12)
         panel_rows=ctk.CTkScrollableFrame(dialog);panel_rows.pack(fill="both",expand=True,padx=12,pady=8)
@@ -198,14 +204,16 @@ def build_designer(win,panel,on_queue):
             typ=ctk.CTkOptionMenu(row,values=list(names),width=120);typ.set(KINDS[item["kind"]]);typ.pack(side="left",padx=3)
             label=ctk.CTkEntry(row,width=155);label.insert(0,item["label"]);label.pack(side="left",padx=3)
             link=ctk.CTkEntry(row);link.insert(0,item["url"]);link.pack(side="left",fill="x",expand=True,padx=3)
-            record=(row,typ,label,link);rows.append(record)
+            enabled=tk.BooleanVar(value=item.get("enabled",True))
+            ui.CTkCheckBox(row,text="",variable=enabled,width=24).pack(side="left",padx=3)
+            record=(row,typ,label,link,enabled);rows.append(record)
             def delete():rows.remove(record);row.destroy()
             ctk.CTkButton(row,text="×",width=32,command=delete).pack(side="left",padx=3)
         for item in b.get("items",[]):add_row(item)
         bar=ctk.CTkFrame(dialog,fg_color="transparent");bar.pack(fill="x",padx=12,pady=8)
         def apply_contacts():
             try:
-                items=normalize([{"kind":names[t.get()],"label":l.get(),"url":u.get()} for _,t,l,u in rows])
+                items=normalize([{"kind":names[t.get()],"label":l.get(),"url":u.get(),"enabled":e.get()} for _,t,l,u,e in rows])
                 b["items"]=items;dirty[0]=True;load_controls();schedule();dialog.destroy()
             except ValueError as exc:messagebox.showerror("MailHunt",str(exc),parent=dialog)
         ctk.CTkButton(bar,text="+ Додати контакт",command=add_row).pack(side="left")
@@ -251,7 +259,7 @@ def build_designer(win,panel,on_queue):
             paper.configure(width=375);paper.pack(fill="y",expand=True,padx=8,pady=8);paper.pack_propagate(False)
         else:
             paper.pack_propagate(True);paper.pack(fill="both",expand=True,padx=8,pady=8)
-    for label,value in (("Десктоп",False),("Телефон",True)):
+    for label,value in (("Десктоп · 640 px",False),("Телефон · 375 px",True)):
         ctk.CTkButton(right,text=label,command=lambda v=value:set_mobile(v)).pack(fill="x",pady=3)
     def refresh_templates():
         with closing(connect_db()) as con:
