@@ -193,10 +193,15 @@ def send_requested_draft(con,credentials,expected,draft_id,reviewed,session=None
             message["From"]=formataddr((SENDER_NAME,expected))
             message["To"]=normalize_email(recipient)
             message["Subject"]=subject
-            message.set_content(body)
+            from .mailhunt_blocks import decode_blocks,plain_body,render_blocks,check_images
+            blocks=decode_blocks(body)
+            message.set_content(plain_body(body))
+            if blocks is not None:
+                message.add_alternative("<html><body>"+render_blocks(blocks)+"</body></html>",subtype="html")
             from .mailhunt_attachments import read_files,attach,signature
             logos=read_files(con,"draft_logo",draft_id)
             files=read_files(con,"draft",draft_id)
+            check_images(body,files)
             if reviewed_files is not None and signature(files+logos)!=reviewed_files:
                 raise ValueError("Вкладення змінилися")
             raw=base64.urlsafe_b64encode(attach(message,files,logos[0] if logos else None)).decode()
