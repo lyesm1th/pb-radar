@@ -23,7 +23,7 @@ def init_templates(con):
 
 def templates(con):
     return [dict(id=r[0],name=r[1],subject=r[2],body=r[3])
-            for r in con.execute("SELECT id,name,subject,body FROM mh_templates ORDER BY name")]
+            for r in con.execute("SELECT id,name,subject,body FROM mh_templates WHERE id NOT LIKE 'compose:%' ORDER BY name")]
 
 
 def save_template(con, key, name, subject, body):
