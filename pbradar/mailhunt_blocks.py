@@ -5,7 +5,7 @@ from html import escape
 from urllib.parse import urlsplit
 
 PREFIX="MAILHUNT-BLOCKS-V1:"
-TYPES={"heading","text","button","image","divider","hero","features","space"}
+TYPES={"heading","text","button","image","divider","hero","features","space","contacts"}
 FONTS={"Arial":"Arial, sans-serif","Verdana":"Verdana, sans-serif","Georgia":"Georgia, serif","Tahoma":"Tahoma, sans-serif","Trebuchet MS":"Trebuchet MS, sans-serif","Times New Roman":"Times New Roman, serif"}
 def safe_url(value):
     if not isinstance(value,str) or any(ord(c)<33 for c in value) or "\\" in value:
@@ -45,6 +45,9 @@ def validate_blocks(blocks):
             row["size"]=b.get("size",32 if k=="hero" else 28 if k=="heading" else 15)
             row["background"]=color(b.get("background","#252a32" if k=="hero" else "#eef0f2" if k=="features" else "#ffffff"))
             if row["font"] not in FONTS or type(row["size"]) is not int or not 10<=row["size"]<=64: raise ValueError("Некоректний шрифт або розмір")
+        if k=="contacts":
+            from .mailhunt_contacts_footer import normalize
+            row["items"]=normalize(b.get("items",[]))
         if k=="space":
             row["height"]=b.get("height",24)
             if type(row["height"]) is not int or not 8<=row["height"]<=100: raise ValueError("Некоректний відступ")
@@ -70,7 +73,10 @@ def render_blocks(blocks,section="body"):
     for b in validate_blocks(blocks):
         if b.get("section","body")!=section: continue
         k=b["type"]
-        if k=="divider":
+        if k=="contacts":
+            from .mailhunt_contacts_footer import render
+            parts.append(render(b["items"]))
+        elif k=="divider":
             parts.append('<hr style="border:0;border-top:1px solid #d1d5db;margin:20px 0">')
         elif k=="space":
             parts.append(f'<div style="height:{b["height"]}px;line-height:{b["height"]}px">&nbsp;</div>')
@@ -91,11 +97,10 @@ def render_blocks(blocks,section="body"):
                 parts.append(f'<div style="{style}line-height:1.5;color:{c};background-color:{b["background"]};text-align:{align};padding:{pad};{border}margin:12px 0">{t}</div>')
     return "".join(parts)
 def default_brand_blocks():
+    from .mailhunt_contacts_footer import defaults
     return [
         {"type":"text","section":"header","text":"ОФІЦІЙНИЙ ПРЕДСТАВНИК WIŚNIOWSKI В УКРАЇНІ","size":11,"color":"#555555","align":"right"},
-        {"type":"text","section":"footer","text":"POLSKI BRAMY","size":18,"color":"#252525","bold":True},
-        {"type":"text","section":"footer","text":"Ворота · Огородження · Автоматика\nПідбір · Монтаж · Сервіс","size":13,"color":"#555555"},
-        {"type":"text","section":"footer","text":"wisniowski.pl.ua","size":13,"color":"#252525","underline":True}]
+        {"type":"contacts","section":"footer","items":defaults()}]
 def brand_sections(blocks):
     explicit=any(b.get("section") in ("header","footer") for b in blocks)
     source=blocks if explicit else default_brand_blocks()+blocks
