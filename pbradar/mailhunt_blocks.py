@@ -27,6 +27,9 @@ def validate_blocks(blocks):
             raise ValueError("Невідомий блок")
         k=b["type"]
         row={"type":k}
+        section=b.get("section","body")
+        if section not in ("header","body","footer"): raise ValueError("Некоректна секція")
+        if section!="body": row["section"]=section
         if k in ("heading","text","button","hero","features"):
             t=b.get("text","")
             if not isinstance(t,str) or len(t)>20000:
@@ -51,7 +54,7 @@ def validate_blocks(blocks):
             if type(n) is not int or not 0<=n<100: raise ValueError("Некоректне зображення")
             row["index"]=n
         out.append(row)
-    if not any(b.get("text","").strip() or b["type"]=="image" for b in out):
+    if not any((b.get("text","").strip() or b["type"]=="image") and b.get("section","body")=="body" for b in out):
         raise ValueError("Лист порожній")
     return out
 def encode_blocks(blocks):
@@ -62,9 +65,10 @@ def plain_body(body):
     blocks=decode_blocks(body)
     if blocks is None: return body
     return "\n\n".join(b.get("text","")+(" — "+b["url"] if b["type"]=="button" else "") for b in blocks if b["type"] in ("heading","text","button","hero","features")) or "[Зображення]"
-def render_blocks(blocks):
+def render_blocks(blocks,section="body"):
     parts=[]
     for b in validate_blocks(blocks):
+        if b.get("section","body")!=section: continue
         k=b["type"]
         if k=="divider":
             parts.append('<hr style="border:0;border-top:1px solid #d1d5db;margin:20px 0">')
@@ -86,6 +90,16 @@ def render_blocks(blocks):
                 border="border-left:4px solid #b62938;" if k=="hero" else ""
                 parts.append(f'<div style="{style}line-height:1.5;color:{c};background-color:{b["background"]};text-align:{align};padding:{pad};{border}margin:12px 0">{t}</div>')
     return "".join(parts)
+def default_brand_blocks():
+    return [
+        {"type":"text","section":"header","text":"ОФІЦІЙНИЙ ПРЕДСТАВНИК WIŚNIOWSKI В УКРАЇНІ","size":11,"color":"#555555","align":"right"},
+        {"type":"text","section":"footer","text":"POLSKI BRAMY","size":18,"color":"#252525","bold":True},
+        {"type":"text","section":"footer","text":"Ворота · Огородження · Автоматика\nПідбір · Монтаж · Сервіс","size":13,"color":"#555555"},
+        {"type":"text","section":"footer","text":"wisniowski.pl.ua","size":13,"color":"#252525","underline":True}]
+def brand_sections(blocks):
+    explicit=any(b.get("section") in ("header","footer") for b in blocks)
+    source=blocks if explicit else default_brand_blocks()+blocks
+    return render_blocks(source,"header"),render_blocks(source,"footer")
 def check_images(body,files):
     blocks=decode_blocks(body)
     if blocks is not None:
