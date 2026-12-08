@@ -51,7 +51,7 @@ class RichEmailTests(unittest.TestCase):
         from pbradar.mailhunt_blocks import render_blocks
         from pbradar.mailhunt_native_designer import starter
         doc=starter()
-        self.assertEqual(doc[0]["text"],"")
+        self.assertEqual(next(b for b in doc if b.get("section","body")=="body")["text"],"")
         doc=[{"type":"hero","text":"Hero","color":"#ffffff"},{"type":"text","text":"Test"}]
         doc[1].update(font="Georgia",size=34,italic=True,underline=True,bold=True)
         rendered=render_blocks(decode_blocks(encode_blocks(doc)))
@@ -72,3 +72,19 @@ class RichEmailTests(unittest.TestCase):
         self.assertIn("POLSKI<br>BRAMY",html)
         self.assertIn("https://example.com/unsubscribe",html)
         self.assertNotIn("mailhunt-brand-logo",html)
+
+    def test_editable_brand_sections(self):
+        from pbradar.mailhunt_blocks import render_blocks,decode_blocks
+        body=encode_blocks([{"type":"text","section":"header","text":"Custom header"},
+            {"type":"text","text":"Message content"},
+            {"type":"text","section":"footer","text":"Custom footer","italic":True}])
+        msg=EmailMessage()
+        add_marketing_content(msg,body,"https://example.com/unsubscribe")
+        html=BytesParser(policy=policy.default).parsebytes(attach(msg,[])).get_body(preferencelist=("html",)).get_content()
+        self.assertLess(html.index("Custom header"),html.index("Message content"))
+        self.assertLess(html.index("Message content"),html.index("Custom footer"))
+        self.assertEqual(html.count("Custom footer"),1)
+        self.assertIn("https://example.com/unsubscribe",html)
+        self.assertNotIn("14+ років",html)
+        with self.assertRaises(ValueError):
+            encode_blocks([{"type":"text","section":"header","text":"Header only"}])
