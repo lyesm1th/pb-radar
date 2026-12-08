@@ -101,10 +101,15 @@ def attach(message,files,logo=None):
         content=html.get_content()
         from html import escape
         tag="".join(f'<div style="margin:12px 0"><img src="cid:mailhunt-image-{i}" alt="{escape(n,quote=True)}" style="display:block;width:100%;max-width:720px;height:auto"></div>' for i,(n,m,d) in enumerate(inline) if f'src="cid:mailhunt-image-{i}"' not in content)
-        if logo: tag+='<div style="margin-top:8px"><img src="cid:mailhunt-signature-logo" alt="POLSKI BRAMY" style="max-width:180px;max-height:85px;height:auto;width:auto"></div>'
+        if "<!--mailhunt-brand-images-->" in content:
+            content=content.replace("<!--mailhunt-brand-images-->",tag,1)
+            tag=""
+            if logo:
+                content=content.replace("<!--mailhunt-brand-logo-->",'<img src="cid:mailhunt-signature-logo" alt="POLSKI BRAMY" width="180" style="display:block;max-width:100%;height:auto;margin-bottom:12px">',1)
+        elif logo: tag+='<div style="margin-top:8px"><img src="cid:mailhunt-signature-logo" alt="POLSKI BRAMY" style="max-width:180px;max-height:85px;height:auto;width:auto"></div>'
         # Place below signature, before the unsubscribe footer in marketing mail.
         anchor='<div style="margin-top:24px">'
-        content=content.replace(anchor,tag+anchor,1) if anchor in content else content.replace("</body>",tag+"</body>",1)
+        if tag: content=content.replace(anchor,tag+anchor,1) if anchor in content else content.replace("</body>",tag+"</body>",1)
         html.set_content(content,subtype="html")
         for i,(n,m,d) in enumerate(inline):
             html.add_related(d,maintype="image",subtype="jpeg",cid=f"<mailhunt-image-{i}>",filename=n,disposition="inline")
