@@ -22,20 +22,21 @@ def branded_html(content,url=None,blocks=None):
     footer=('<a href="'+escape(url,quote=True)+'" style="color:#777777;font-size:11px;text-decoration:underline">'+UNSUBSCRIBE_LABEL+'</a>') if url else ""
     return (
         '<!doctype html><html lang="uk"><head><meta name="viewport" content="width=device-width,initial-scale=1"></head>'
-        '<body style="margin:0;padding:0;background:#f2f1ef;font-family:Arial,sans-serif;color:#252525">'
-        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#f2f1ef"><tr><td align="center" style="padding:24px 8px">'
-        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#ffffff" style="max-width:640px;width:100%">'
-        '<tr><td style="padding:34px 32px 24px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>'
-        '<td width="42%" valign="middle" style="padding-right:16px"><!--mailhunt-brand-logo--></td>'
-        '<td valign="middle">'+header+'</td></tr></table></td></tr>'
-        '<tr><td style="padding:0 32px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>'
-        ''
-        '<td bgcolor="#b62938" height="2" style="font-size:1px;line-height:2px">&nbsp;</td></tr></table></td></tr>'
-        '<tr><td style="padding:36px 32px 44px" id="mailhunt-content">'+content+'<!--mailhunt-brand-images--></td></tr>'
-        '<tr><td style="padding:0 32px"><div style="border-top:2px solid #b62938"></div></td></tr>'
-        '<tr><td style="padding:20px 32px 32px">'+signature+'</td></tr>'
-        '<tr><td align="center" bgcolor="#f2f1ef" style="padding:18px 12px;font-size:11px;color:#777777">'+footer+'</td></tr>'
+        '<body style="margin:0;padding:0;background-color:#ffffff;font-family:Arial,sans-serif;color:#252525">'
+        '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" bgcolor="#ffffff" style="background-color:#ffffff"><tr><td align="center">'
+        '<table role="presentation" width="640" cellspacing="0" cellpadding="0" bgcolor="#ffffff" style="width:100%;max-width:640px;background-color:#ffffff">'
+        '<tr><td style="padding:28px 24px 24px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>'
+        '<td width="45%" valign="middle" style="padding-right:12px"><!--mailhunt-brand-logo--></td>'
+        '<td valign="middle" align="right">'+header+'</td></tr></table></td></tr>'
+        '<tr><td style="padding:0 24px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>'
+        '<td height="2" bgcolor="#b62938" style="background-color:#b62938;border-top:2px solid #b62938;font-size:1px;line-height:1px">&nbsp;</td></tr></table></td></tr>'
+        '<tr><td style="padding:32px 24px 36px" id="mailhunt-content">'+content+'<!--mailhunt-brand-images--></td></tr>'
+        '<tr><td style="padding:0 24px"><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr>'
+        '<td height="2" bgcolor="#b62938" style="background-color:#b62938;border-top:2px solid #b62938;font-size:1px;line-height:1px">&nbsp;</td></tr></table></td></tr>'
+        '<tr><td style="padding:24px 24px 24px">'+signature+'</td></tr>'
+        '<tr><td align="center" bgcolor="#ffffff" style="padding:12px 24px 24px;font-size:11px;color:#777777">'+footer+'</td></tr>'
         '</table></td></tr></table></body></html>')
+
 
 def add_marketing_content(message,body,url):
     # Plain text or validated structured blocks; never arbitrary HTML.
