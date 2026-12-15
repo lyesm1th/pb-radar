@@ -17,10 +17,10 @@ def build_history(win,panel):
     state.pack(anchor="w")
     frame=ctk.CTkFrame(panel)
     frame.pack(fill="x",pady=5)
-    tree=ttk.Treeview(frame,columns=("recipient","subject","time","status","crm"),show="headings",height=10)
+    tree=ttk.Treeview(frame,style="MailHunt.Treeview",columns=("recipient","subject","time","status","crm"),show="headings",height=10)
     for col,label,width in zip(("recipient","subject","time","status"),("Email","Тема","Дата","Результат","Bitrix24"),(180,190,135,130,145)):
         tree.heading(col,text=label);tree.column(col,width=width)
-    ys=ttk.Scrollbar(frame,orient="vertical",command=tree.yview)
+    ys=ctk.CTkScrollbar(frame,orientation="vertical",command=tree.yview)
     tree.configure(yscrollcommand=ys.set)
     ys.pack(side="right",fill="y");tree.pack(side="left",fill="x",expand=True)
     def refresh():

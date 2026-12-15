@@ -5,6 +5,7 @@ import threading
 from pathlib import Path
 from tkinter import messagebox, filedialog
 from . import mailhunt_theme as ctk
+from .workspace_theme import MAIL, workspace_switcher
 
 from .core import connect_db, read_setting, write_setting
 from .mailhunt_attachments import read_files,save_files,read_logo,logo_from_path
@@ -23,22 +24,27 @@ def open_mailhunt(parent, company='', source='', phone_number=''):
         return
     win = ctk.CTkToplevel(parent)
     parent._mailhunt_window = win
-    win.title("LeadHunt · MailHunt")
+    win.title("MailHunt · LeadHunt Suite")
     win.configure(fg_color=ctk.BG)
+    ctk.configure_tables(win)
     win.geometry("1120x820")
     win.minsize(850, 650)
     if getattr(parent, "window_icon", None):
         win.after(300, lambda: win.winfo_exists() and win.iconphoto(False, parent.window_icon))
-    header = ctk.CTkFrame(win, fg_color="transparent")
+    header = ctk.CTkFrame(win, border_width=1, border_color=MAIL.border)
     header.pack(fill="x", padx=24, pady=(16,8))
     if getattr(parent,"brand_logo",None):
-        ctk.CTkLabel(header,text="",image=parent.brand_logo).pack(side="left",padx=(0,18))
+        ctk.CTkLabel(header,text="",image=parent.brand_logo).pack(side="left",padx=(12,18),pady=8)
     heading = ctk.CTkFrame(header,fg_color="transparent")
     heading.pack(side="left",fill="x")
     ctk.CTkLabel(heading,text="MailHunt",font=(ctk.FONT,27,"bold")).pack(anchor="w")
     ctk.CTkLabel(heading,text="Поштовий модуль LeadHunt",text_color=ctk.MUTED).pack(anchor="w")
-    ctk.CTkLabel(header,text="BETA",text_color="#f4bc65",fg_color=ctk.PANEL_RAISED,corner_radius=8,
-                 width=65,height=30,font=(ctk.FONT,11,"bold")).pack(side="right")
+    def go_lead():
+        parent.deiconify()
+        parent.lift()
+        parent.focus_force()
+    workspace_switcher(header, "mail", go_lead).pack(side="right", padx=(4, 12), pady=6)
+
 
     tabs=ctk.CTkTabview(win,corner_radius=12,height=600)
     win.mailhunt_tabs=tabs

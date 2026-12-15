@@ -41,15 +41,11 @@ from .sources import SOURCE_STYLES, group_source_label, source_label
 from .local_crm_email import local_email_index, emails_for, queue_known_addresses, queue_discovered_for_review
 from .business_email import scan_business_emails
 from .verification import verify_saved
+from .workspace_theme import LEAD, FONT, workspace_switcher
 
 STATUSES = CONTACT_STATUSES
-BG = "#090f1c"
-PANEL = "#121d30"
-PANEL_RAISED = "#182740"
-TEXT = "#eaf0fa"
-MUTED = "#8da0ba"
-ACCENT = "#dc2934"
-FONT = "Segoe UI"
+BG, PANEL, PANEL_RAISED, TEXT, MUTED, ACCENT = (
+    LEAD.bg, LEAD.panel, LEAD.raised, LEAD.ink, LEAD.muted, LEAD.accent)
 ASSETS = Path(__file__).resolve().parent / "assets"
 
 
@@ -61,7 +57,7 @@ def dark_theme_logo() -> Image.Image:
 
 
 class App(ctk.CTk):
-    DEFAULT_FILTER_PANE_RATIO = 0.38
+    DEFAULT_FILTER_PANE_RATIO = 0.26
 
     def __init__(self):
         ctk.set_appearance_mode("dark")
@@ -173,42 +169,41 @@ class App(ctk.CTk):
         self._filter_after = None
         style = ttk.Style(self)
         style.theme_use("clam")
-        style.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=TEXT,
-                        rowheight=33, font=(FONT, 10), borderwidth=0, relief="flat")
-        style.configure("Treeview.Heading", background=PANEL_RAISED, foreground="#cbd8ec",
+        style.configure("LeadHunt.Treeview", background=PANEL, fieldbackground=PANEL, foreground=TEXT,
+                        rowheight=33, font=(FONT, 10), borderwidth=0, relief="flat", bordercolor=PANEL, lightcolor=PANEL, darkcolor=PANEL)
+        style.configure("LeadHunt.Treeview.Heading", background=PANEL_RAISED, foreground="#cbd8ec",
                         font=(FONT, 10, "bold"), relief="flat", padding=(6, 9))
-        style.map("Treeview", background=[("selected", "#60303b")], foreground=[("selected", "#ffffff")])
-        style.map("Treeview.Heading", background=[("active", "#253957")])
+        style.map("LeadHunt.Treeview", background=[("selected", LEAD.strong)], foreground=[("selected", "#ffffff")])
+        style.map("LeadHunt.Treeview.Heading", background=[("active", LEAD.hover)])
 
-        top = ctk.CTkFrame(self, fg_color="transparent")
-        top.pack(fill="x", padx=26, pady=(19, 12))
+        top = ctk.CTkFrame(self, fg_color=PANEL, border_width=1, border_color=LEAD.border, corner_radius=14)
+        top.pack(fill="x", padx=26, pady=(14, 9))
         logo_image = dark_theme_logo()
         self.brand_logo = ctk.CTkImage(light_image=logo_image, dark_image=logo_image,
-                                        size=(250, 71))
+                                        size=(175, 50))
         ctk.CTkLabel(top, text="", image=self.brand_logo,
-                     fg_color="transparent").pack(side="left")
+                     fg_color="transparent").pack(side="left", padx=(12, 0), pady=8)
         heading = ctk.CTkFrame(top, fg_color="transparent")
         heading.pack(side="left", padx=17)
         ctk.CTkLabel(heading, text="LeadHunt",
-                     text_color=TEXT, font=(FONT, 27, "bold")).pack(anchor="w")
+                     text_color=TEXT, font=(FONT, 24, "bold")).pack(anchor="w")
         self.reset_layout_btn = ctk.CTkButton(
             top, text="↺", width=35, height=34, corner_radius=10,
-            fg_color=PANEL_RAISED, hover_color="#315174", text_color=TEXT,
+            fg_color=PANEL_RAISED, hover_color=LEAD.hover, text_color=TEXT,
             font=(FONT, 19), command=self.reset_layout)
         self.reset_layout_btn.pack(side="right", padx=(12, 0))
         from .mailhunt_ui import open_mailhunt
-        ctk.CTkButton(top, text="MailHunt", width=100, height=34,
-                      fg_color=ACCENT, command=lambda: open_mailhunt(self)).pack(side="right", padx=(12, 0))
+        workspace_switcher(top, "lead", lambda: open_mailhunt(self)).pack(side="right", padx=(12, 0))
         self.osm_badge = ctk.CTkLabel(top, text="OSM · перевірка…", text_color=ACCENT,
                                       fg_color=PANEL_RAISED, corner_radius=12, height=34,
                                       font=(FONT, 11, "bold"))
         self.osm_badge.pack(side="right", padx=(12, 0))
-        ctk.CTkLabel(top, text=f"Версія {__version__}", text_color=MUTED,
-                     font=(FONT, 11)).pack(side="right")
+        ctk.CTkLabel(heading, text=f"Версія {__version__}", text_color=MUTED,
+                     font=(FONT, 10)).pack(anchor="w")
 
         # Only the filters and contact area resize. The action/status section
         # has a natural, fixed height, so it cannot consume the whole window.
-        self.layout = tk.PanedWindow(self, orient="vertical", bg="#20344e", bd=0,
+        self.layout = tk.PanedWindow(self, orient="vertical", bg=LEAD.border, bd=0,
                                      sashwidth=6, sashpad=0, sashrelief="flat",
                                      showhandle=False,
                                      opaqueresize=True)
@@ -219,40 +214,40 @@ class App(ctk.CTk):
         filters.grid_rowconfigure(0, weight=1)
         self.cat_vars = self._filter_panel(filters, 0, "НАПРЯМКИ РОБОТИ", CATEGORIES)
         self.reg_vars = self._filter_panel(filters, 1, "ГЕОГРАФІЯ ПОШУКУ", REGIONS)
-        self.layout.add(filters, height=280, minsize=195, stretch="never")
+        self.layout.add(filters, height=180, minsize=165, stretch="never")
 
         bottom = ctk.CTkFrame(self.layout, fg_color=BG)
         self.layout.add(bottom, minsize=375, stretch="always")
         controls = ctk.CTkFrame(bottom, fg_color=BG)
         controls.pack(fill="x")
-        toolbar = ctk.CTkFrame(controls, fg_color="transparent")
+        toolbar = ctk.CTkFrame(controls, fg_color=BG, corner_radius=0)
         toolbar.pack(fill="x", pady=(7, 9))
-        self.start_btn = self.button(toolbar, "▶   Доповнити базу", self.start_supplement, ACCENT,
+        self.start_btn = self.button(toolbar, "Доповнити базу", self.start_supplement, ACCENT,
                                      width=147)
         self.stop_btn = self.button(toolbar, "■   Зупинити", self.stop_search, PANEL_RAISED)
         self.osm_search_btn = self.button(toolbar, "OSM · всі області", self.start_national_import, PANEL_RAISED,
                                           width=110)
         self.new_sources_btn = self.button(toolbar, "Повний збір", self.start_catalog_search,
-                                       "#24528a", width=145)
+                                       LEAD.strong, width=145)
         self.lun_btn = self.button(toolbar, "Заповнити області", self.start_lun,
-                                   "#24528a", width=145)
+                                   LEAD.strong, width=145)
         self.osm_sites_btn = self.button(toolbar, "OSM · сайти", self.start_search, PANEL_RAISED, width=110)
         sources = ctk.CTkFrame(controls, fg_color="transparent")
         sources.pack(fill="x", pady=(0, 8))
         self.download_btn = self.button(sources, "↓   Оновити індекс OSM", self.download_osm,
-                                        "#24528a", height=31)
+                                        LEAD.strong, height=31)
         self.source_btn = self.button(sources, "Власний PBF", self.choose_source,
                                       PANEL_RAISED, height=31)
         self.work_btn = self.button(sources, "▣  У роботі · 0", self.open_work_queue,
-                                    "#24528a", width=150, height=31)
+                                    LEAD.strong, width=150, height=31)
         self.verify_btn = self.button(sources, "✓ Звірити видимі", self.start_verification,
-                                      "#24528a", width=140, height=31)
+                                      LEAD.strong, width=140, height=31)
         self.export_btn = self.button(sources, "Експорт CSV", self.export, PANEL_RAISED,
                                       height=31, side="right")
         self.import_btn = self.button(sources, "Імпорт CSV", self.import_contacts, PANEL_RAISED,
                                       height=31, side="right")
 
-        status = ctk.CTkFrame(controls, fg_color=PANEL, corner_radius=12, height=88)
+        status = ctk.CTkFrame(controls, fg_color=PANEL, corner_radius=12, height=76)
         status.pack(fill="x", pady=(0, 9))
         status.pack_propagate(False)
         self.status_text = tk.StringVar(value="Готово. Доповнення не перечитує OSM, ЛУН та старі каталоги.")
@@ -262,7 +257,7 @@ class App(ctk.CTk):
         ctk.CTkLabel(status, textvariable=self.task_detail, text_color="#9db4d2",
                      font=(FONT, 10), anchor="w", height=18).pack(fill="x", padx=15)
         self.progress = ctk.CTkProgressBar(status, height=4, mode="indeterminate",
-                                          fg_color="#20334c", progress_color=ACCENT)
+                                          fg_color=LEAD.raised, progress_color=ACCENT)
         self.progress.pack(fill="x", padx=15, pady=(6, 0))
         self.progress.set(0)
         self.osm_detail = ctk.CTkLabel(status, text="", text_color=MUTED, font=(FONT, 10), anchor="w")
@@ -270,7 +265,7 @@ class App(ctk.CTk):
         panel = ctk.CTkFrame(bottom, fg_color=PANEL, corner_radius=15)
         panel.pack(fill="both", expand=True)
         line = ctk.CTkFrame(panel, fg_color="transparent")
-        line.pack(fill="x", padx=16, pady=(13, 10))
+        line.pack(fill="x", padx=16, pady=(8, 5))
         self.count_text = tk.StringVar(value="Контактів: 0")
         ctk.CTkLabel(line, textvariable=self.count_text, text_color=TEXT,
                      font=(FONT, 14, "bold")).pack(side="left")
@@ -279,8 +274,8 @@ class App(ctk.CTk):
                       command=self.refresh, progress_color=ACCENT,
                       button_color="#d5fdf6", font=(FONT, 11)).pack(side="left", padx=22)
         self.status_box = ctk.CTkOptionMenu(line, values=list(STATUSES), command=self.change_status,
-                                             fg_color="#233a58", button_color="#2d5b81",
-                                             button_hover_color="#3975a6", width=226,
+                                             fg_color=LEAD.raised, button_color=LEAD.strong,
+                                             button_hover_color=LEAD.hover, width=226,
                                              font=(FONT, 11), dropdown_font=(FONT, 11))
         self.status_box.set(STATUSES[0])
         self.status_box.pack(side="right")
@@ -293,8 +288,8 @@ class App(ctk.CTk):
                      font=(FONT, 11, "bold")).pack(side="left", padx=(0, 10))
         self.ownership_filter = ctk.CTkOptionMenu(
             visibility_line, values=list(OWNERSHIP_FILTERS), variable=self.ownership_mode,
-            command=self.change_visibility, width=170, fg_color="#233a58",
-            button_color="#2d5b81", font=(FONT, 11), dropdown_font=(FONT, 11))
+            command=self.change_visibility, width=170, fg_color=LEAD.raised,
+            button_color=LEAD.strong, font=(FONT, 11), dropdown_font=(FONT, 11))
         self.ownership_filter.pack(side="left", padx=(0, 18))
         ctk.CTkSwitch(visibility_line, text="Архів Prozorro", variable=self.show_prozorro,
                       command=self.change_visibility, progress_color=ACCENT,
@@ -302,11 +297,11 @@ class App(ctk.CTk):
         ctk.CTkOptionMenu(visibility_line, variable=self.cohort_var,
                           values=["Усі контакти", "Стара база", "Нові після оновлення"],
                           command=lambda _: self.refresh(), width=165,
-                          fg_color="#233a58", button_color="#2d5b81",
+                          fg_color=LEAD.raised, button_color=LEAD.strong,
                           font=(FONT, 11)).pack(side="left", padx=(12, 0))
         self.ownership_selected = ctk.CTkOptionMenu(
             visibility_line, values=list(OWNERSHIP_TYPES), command=self.change_ownership,
-            width=172, fg_color="#233a58", button_color="#2d5b81",
+            width=172, fg_color=LEAD.raised, button_color=LEAD.strong,
             font=(FONT, 11), dropdown_font=(FONT, 11), state="disabled")
         self.ownership_selected.set(OWNERSHIP_TYPES[2])
         self.ownership_selected.pack(side="right")
@@ -326,14 +321,14 @@ class App(ctk.CTk):
                     width=125, height=32, side="right")
         ctk.CTkEntry(search_line, textvariable=self.search_var,
                      placeholder_text="Компанія, телефон, область, тип, категорія, статус, сайт…",
-                     fg_color="#0d1727", border_color="#29445f", height=34,
+                     fg_color=LEAD.field, border_color=LEAD.border, height=34,
                      font=(FONT, 11)).pack(side="left", fill="x", expand=True)
 
         explanation_line = ctk.CTkFrame(panel, fg_color="transparent")
-        explanation_line.pack(fill="x", padx=16, pady=(0, 7))
+        explanation_line.pack(fill="x", padx=16, pady=(0, 3))
         self.filter_explanation = tk.StringVar(value="")
-        ctk.CTkLabel(explanation_line, textvariable=self.filter_explanation, text_color="#e1b16c",
-                     font=(FONT, 10), anchor="w").pack(side="left", fill="x", expand=True)
+        ctk.CTkLabel(panel, textvariable=self.filter_explanation, text_color="#e1b16c",
+                     font=(FONT, 10), anchor="w").pack(fill="x", padx=16, pady=(0, 3))
         self.expand_btn = self.button(explanation_line, "Розгорнути групи", self.toggle_all_groups,
                                       PANEL_RAISED, width=130, height=27, side="right")
         self.button(explanation_line, "Усі області й напрями", self.show_all_contacts,
@@ -341,9 +336,9 @@ class App(ctk.CTk):
         self.button(explanation_line, "Області · кількість", self.show_region_coverage,
                     PANEL_RAISED, width=138, height=27, side="right")
         self.button(explanation_line, "↻ Оновити список", self.update_list_filters,
-                    "#24528a", width=135, height=27, side="right")
+                    LEAD.strong, width=135, height=27, side="right")
 
-        self.button(explanation_line, "Пошук email", self.start_email_search, "#24528a", width=125, height=27, side="right")
+        self.button(explanation_line, "Пошук email", self.start_email_search, LEAD.strong, width=125, height=27, side="right")
         cols = ("mark", "source", "name", "category", "region", "ownership", "edrpou", "phone", "verification", "verified_owner", "line_state", "role", "activity", "checked_at", "status", "website", "email")
         headers = ("✓", "Джерело", "Компанія", "Категорія", "Область", "Тип організації", "ЄДРПОУ", "Телефон", "Звірка", "Кому приписаний", "Стан лінії", "Призначення",
                    "Активність", "Перевірено", "Статус", "Сайт / посилання", "Email")
@@ -351,7 +346,7 @@ class App(ctk.CTk):
         self.default_column_widths = dict(zip(cols, widths))
         table_box = tk.Frame(panel, bg=PANEL, highlightthickness=0)
         table_box.pack(fill="both", expand=True, padx=12)
-        self.table = ttk.Treeview(table_box, columns=cols, show="tree headings", selectmode="browse")
+        self.table = ttk.Treeview(table_box, style="LeadHunt.Treeview", columns=cols, show="tree headings", selectmode="browse")
         self.table.heading("#0", text="")
         self.table.column("#0", width=29, minwidth=29, stretch=False)
         for col, title, width in zip(cols, headers, widths):
@@ -359,8 +354,8 @@ class App(ctk.CTk):
             self.table.column(col, width=saved_widths.get(col, width), minwidth=40 if col == "mark" else 65,
                               anchor="center" if col == "mark" else "w",
                               stretch=False)
-        vert = ttk.Scrollbar(table_box, orient="vertical", command=self.table.yview)
-        hor = ttk.Scrollbar(table_box, orient="horizontal", command=self.table.xview)
+        vert = ctk.CTkScrollbar(table_box, orientation="vertical", fg_color=PANEL, button_color=LEAD.border, button_hover_color=LEAD.hover, command=self.table.yview)
+        hor = ctk.CTkScrollbar(table_box, orientation="horizontal", fg_color=PANEL, button_color=LEAD.border, button_hover_color=LEAD.hover, command=self.table.xview)
         self.table.configure(yscrollcommand=vert.set, xscrollcommand=hor.set)
         vert.pack(side="right", fill="y")
         hor.pack(side="bottom", fill="x")
@@ -377,7 +372,7 @@ class App(ctk.CTk):
         self.table.bind("<Button-3>", self.show_cell_menu)
         self.table.bind("<Control-c>", self.copy_selected_cell)
         self.copy_menu = tk.Menu(self.table, tearoff=False, bg=PANEL_RAISED, fg=TEXT,
-                                 activebackground="#315174", activeforeground="white")
+                                 activebackground=LEAD.hover, activeforeground="white")
         self.copy_menu.add_command(label="Копіювати номер", command=lambda: self.copy_contact_field("phone"))
         self.copy_menu.add_command(label="Копіювати посилання", command=lambda: self.copy_contact_field("website"))
         self.copy_menu.add_command(label="Копіювати комірку (Ctrl+C)", command=self.copy_selected_cell)
@@ -542,7 +537,7 @@ class App(ctk.CTk):
         height = self.layout.winfo_height()
         if height < 580:
             return False
-        first = max(195, min(int(height * ratio), height - 385))
+        first = max(165, min(int(height * ratio), height - 440))
         self.layout.sash_place(0, 0, first)
         return True
 
@@ -657,14 +652,14 @@ class App(ctk.CTk):
                     width=46, height=27, side="right")
         self.button(head, "Очистити", lambda: self._set_filters(variables, False), PANEL_RAISED,
                     width=76, height=27, side="right")
-        box = ctk.CTkScrollableFrame(card, height=125, fg_color="#0d1727", corner_radius=9,
-                                      scrollbar_button_color="#29445f")
+        box = ctk.CTkScrollableFrame(card, height=125, fg_color=LEAD.field, corner_radius=9,
+                                      scrollbar_button_color=LEAD.border)
         box.pack(fill="both", expand=True, padx=12, pady=(0, 12))
         box.grid_columnconfigure((0, 1), weight=1)
         for i, (name, var) in enumerate(variables.items()):
             ctk.CTkCheckBox(box, text=name, variable=var, width=22, height=24,
                             checkbox_width=17, checkbox_height=17, corner_radius=5,
-                            fg_color=ACCENT, hover_color="#b61d2e", border_color="#4d627d",
+                            fg_color=LEAD.strong, hover_color=LEAD.hover, border_color=LEAD.border,
                             text_color="#dce8f6", font=(FONT, 11)).grid(
                                 row=i // 2, column=i % 2, sticky="w", padx=(7, 3), pady=5)
         return variables
@@ -676,9 +671,9 @@ class App(ctk.CTk):
 
     @staticmethod
     def button(parent, label, action, color, *, dark_text=False, width=110, height=37, side="left"):
-        btn = ctk.CTkButton(parent, text=label, command=action, fg_color=color,
+        btn = ctk.CTkButton(parent, text=label, command=action, fg_color=LEAD.strong if color == ACCENT else color,
                             text_color=BG if dark_text else TEXT,
-                            hover_color="#c12130" if color == ACCENT else "#315174",
+                            hover_color=LEAD.hover,
                             font=(FONT, 11, "bold"), corner_radius=10,
                             height=height, width=width)
         btn.pack(side=side, padx=(0, 7))
@@ -1108,9 +1103,9 @@ class App(ctk.CTk):
                 self.table.insert(group_id, "end", iid=child_id, values=child_values,
                                   tags=("child", "source:" + str(item.get("source_label") or source_label(item.get("source_url", "")))))
         self.table.tag_configure("even", background=PANEL)
-        self.table.tag_configure("odd", background="#17253a")
+        self.table.tag_configure("odd", background=LEAD.raised)
         self.table.tag_configure("group", foreground="#f3f7fe")
-        self.table.tag_configure("child", background="#0e1a2b", foreground="#b7c9e1")
+        self.table.tag_configure("child", background=LEAD.field, foreground="#b7c9e1")
         for label, (_, background) in SOURCE_STYLES.items():
             self.table.tag_configure("source:" + label, background=background)
         reviewed = sum(row["status"] != "Не опрацьований" for row in all_rows)
